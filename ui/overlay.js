@@ -22,7 +22,7 @@ const MOSAIC_STYLES = [
   ['pixel', T('Ô vuông', 'Pixelate'), '<path d="M4 4h5v5H4zM15 4h5v5h-5zM9.5 9.5h5v5h-5zM4 15h5v5H4zM15 15h5v5h-5z"/>'],
   ['noise', T('Nhiễu', 'Noise'), '<path d="M5 6h.01M9 5h.01M14 6h.01M19 5h.01M6 10h.01M11 11h.01M16 10h.01M4 14h.01M9 15h.01M13 14h.01M18 15h.01M6 19h.01M11 18h.01M16 19h.01M20 18h.01"/>'],
   ['solid', T('Khối đặc (theo màu đang chọn)', 'Solid block (current colour)'), '<rect x="4" y="6" width="16" height="12" rx="1" fill="currentColor"/>'],
-  ['glass', T('Kính lỏng', 'Liquid glass'), '<rect x="3.5" y="5.5" width="17" height="13" rx="4"/><path d="M7 9c1.5-1.3 3.5-1.6 5-1.2"/>'],
+  ['glass', T('Kính lỏng', 'Liquid glass'), '<rect x="4" y="6" width="16" height="12"/><path d="M7 9c1.5-1.3 3.5-1.6 5-1.2"/>'],
 ];
 const savedStyle = localStorage.getItem('mosaicStyle');
 const savedColor = localStorage.getItem('color');
@@ -262,45 +262,63 @@ function noise(r) {
 
 function obscure(style, r) {
   if (style === 'noise') return noise(r);
-  if (style === 'glass') return blurred(r, 18);
+  if (style === 'glass') return glass(r);
   return pixelate(r);
 }
 
+// Frosted glass block: square like the solid block, no rim or shadow. The content
+// below is blurred away, then covered by a milky layer and fine grain so no shape
+// shows through; only the colour tone of the page remains.
 function drawGlass(c, img, r) {
-  const rad = Math.min(16, r.w / 4, r.h / 4);
-  const path = (inset = 0) => { c.beginPath(); c.roundRect(r.x + inset, r.y + inset, r.w - inset * 2, r.h - inset * 2, Math.max(0, rad - inset)); };
-  // Floating shadow so the pane stands off the page.
   c.save();
-  c.shadowColor = 'rgba(0,0,0,.32)'; c.shadowBlur = 18; c.shadowOffsetY = 4;
-  path(); c.fillStyle = 'rgba(128,128,128,.35)'; c.fill();
-  c.restore();
-  c.save();
-  path(); c.clip();
+  c.beginPath(); c.rect(r.x, r.y, r.w, r.h); c.clip();
   c.imageSmoothingEnabled = true;
-  c.drawImage(img, r.x, r.y, r.w, r.h);
-  // Milky tint, brighter at the top like light through glass.
+  c.drawImage(img.base, r.x, r.y, r.w, r.h);
+  c.fillStyle = img.tint;
+  c.fillRect(r.x, r.y, r.w, r.h);
+  // light falling from the top, a faint diagonal sheen
   const g = c.createLinearGradient(0, r.y, 0, r.y + r.h);
-  g.addColorStop(0, 'rgba(255,255,255,.34)');
-  g.addColorStop(0.5, 'rgba(255,255,255,.10)');
-  g.addColorStop(1, 'rgba(255,255,255,.20)');
+  g.addColorStop(0, 'rgba(255,255,255,.22)');
+  g.addColorStop(0.6, 'rgba(255,255,255,0)');
+  g.addColorStop(1, 'rgba(255,255,255,.08)');
   c.fillStyle = g;
   c.fillRect(r.x, r.y, r.w, r.h);
-  // Diagonal sheen.
-  const d = c.createLinearGradient(r.x, r.y, r.x + r.w * 0.6, r.y + r.h * 0.6);
-  d.addColorStop(0, 'rgba(255,255,255,.30)');
-  d.addColorStop(0.35, 'rgba(255,255,255,0)');
+  const d = c.createLinearGradient(r.x, r.y, r.x + r.w, r.y + r.h);
+  d.addColorStop(0, 'rgba(255,255,255,0)');
+  d.addColorStop(0.45, 'rgba(255,255,255,.10)');
+  d.addColorStop(0.55, 'rgba(255,255,255,0)');
   c.fillStyle = d;
   c.fillRect(r.x, r.y, r.w, r.h);
-  // Edge refraction: a darker band just inside the rim.
-  c.lineWidth = 6;
-  c.strokeStyle = 'rgba(0,0,0,.08)';
-  path(3); c.stroke();
+  c.drawImage(img.grain, r.x, r.y, r.w, r.h);
   c.restore();
-  // Rims: bright outer line, fine dark line, so it reads on light and dark pages.
-  c.save();
-  c.lineWidth = 1.5; c.strokeStyle = 'rgba(255,255,255,.9)'; path(0.75); c.stroke();
-  c.lineWidth = 1; c.strokeStyle = 'rgba(0,0,0,.18)'; path(-0.5); c.stroke();
-  c.restore();
+}
+
+// The pieces of a glass block: a very soft blur, a tint from the average colour,
+// and a grain layer (made once, so screen and saved image match).
+function glass(r) {
+  const base = blurred(r, 40);
+  const avg = document.createElement('canvas');
+  avg.width = avg.height = 1;
+  const ac = avg.getContext('2d', { willReadFrequently: true });
+  ac.drawImage(base, 0, 0, 1, 1);
+  const [R, G, B] = ac.getImageData(0, 0, 1, 1).data;
+  // Milky veil in the page's own tone: lighter pages get a white veil, dark pages a lifted dark one.
+  const lum = 0.3 * R + 0.59 * G + 0.11 * B;
+  const mix = (v) => Math.round(lum > 110 ? v + (255 - v) * 0.45 : v + (255 - v) * 0.18);
+  const tint = `rgba(${mix(R)},${mix(G)},${mix(B)},.72)`;
+  const px = pixelRect(r);
+  const grain = document.createElement('canvas');
+  grain.width = Math.max(1, px.w); grain.height = Math.max(1, px.h);
+  const gc = grain.getContext('2d');
+  const im = gc.createImageData(grain.width, grain.height), d = im.data;
+  const rand = rng(px.x * 131 + px.y * 977 + px.w * 7 + px.h);
+  for (let i = 0; i < d.length; i += 4) {
+    const v = rand() * 255;
+    d[i] = d[i + 1] = d[i + 2] = v;
+    d[i + 3] = 18; // faint frost texture
+  }
+  gc.putImageData(im, 0, 0);
+  return { base, tint, grain };
 }
 
 function draw() {

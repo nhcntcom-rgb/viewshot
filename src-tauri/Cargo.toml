@@ -1,6 +1,6 @@
 [package]
 name = "viewshot"
-version = "0.4.1"
+version = "0.4.2"
 description = "Screenshot and pin tool for Windows and macOS"
 authors = ["NTCOM Co., Ltd."]
 license = "MIT"
