@@ -6,6 +6,7 @@ mod naming;
 mod ocr;
 mod platform;
 mod settings;
+mod updater;
 
 use serde::Serialize;
 use std::borrow::Cow;
@@ -271,13 +272,17 @@ fn open_text(app: &AppHandle, out: OcrOut, x: f64, y: f64) {
     });
 }
 
-fn open_settings(app: &AppHandle) {
+fn open_settings(app: &AppHandle, tab: Option<&str>) {
     if let Some(w) = app.get_webview_window("settings") {
+        if let Some(tab) = tab {
+            let _ = w.eval(&format!("show('{tab}'); if ('{tab}' === 'update') document.getElementById('checknow').click();"));
+        }
         let _ = w.show();
         let _ = w.set_focus();
         return;
     }
-    let _ = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
+    let page = match tab { Some(t) => format!("settings.html#{t}"), None => "settings.html".into() };
+    let _ = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App(page.into()))
         .title(t("viewshot - Cài đặt", "viewshot - Settings"))
         .inner_size(620.0, 560.0)
         .resizable(false)
@@ -398,7 +403,8 @@ fn dispatch(app: &AppHandle, action: &str) {
         "pin-clipboard" => pin_clipboard(app),
         "toggle-pins" => toggle_pins(app),
         "close-pins" => close_pins(app),
-        "settings" => open_settings(app),
+        "settings" => open_settings(app, None),
+        "update" => open_settings(app, Some("update")),
         "quit" => app.exit(0),
         _ => {}
     }
@@ -710,7 +716,6 @@ fn pause_hotkeys(app: AppHandle, paused: bool) -> Option<Vec<HotkeyStatus>> {
     }
 }
 
-const RELEASES_API: &str = "https://api.github.com/repos/nhcntcom-rgb/viewshot/releases/latest";
 const RELEASES_PAGE: &str = "https://github.com/nhcntcom-rgb/viewshot/releases/latest";
 
 #[derive(Serialize)]
@@ -721,32 +726,38 @@ struct UpdateInfo {
     url: String,
     notes: String,
     published: String,
+    /// The release carries a package this system can install by itself.
+    installable: bool,
 }
 
-/// Asks GitHub for the latest release; only the version number is read, nothing is sent.
+/// Asks GitHub for the latest release; only reads, nothing is sent.
 fn fetch_update(current: &str) -> Result<UpdateInfo, String> {
-    let resp = ureq::get(RELEASES_API)
-        .set("User-Agent", &format!("viewshot/{current}"))
-        .set("Accept", "application/vnd.github+json")
-        .timeout(std::time::Duration::from_secs(10))
-        .call();
-    let body = match resp {
-        Ok(r) => r.into_string().map_err(|e| e.to_string())?,
-        Err(ureq::Error::Status(404, _)) => {
-            return Ok(UpdateInfo { current: current.into(), latest: None, newer: false, url: RELEASES_PAGE.into(), notes: String::new(), published: String::new() })
-        }
-        Err(e) => return Err(e.to_string()),
+    let Some(v) = updater::latest_release(current)? else {
+        return Ok(UpdateInfo { current: current.into(), latest: None, newer: false, url: RELEASES_PAGE.into(), notes: String::new(), published: String::new(), installable: false });
     };
-    let v: serde_json::Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
     let tag = v["tag_name"].as_str().unwrap_or("").to_string();
+    let ver = tag.trim_start_matches('v').to_string();
+    let names: Vec<&str> = v["assets"].as_array().map(|a| a.iter().filter_map(|x| x["name"].as_str()).collect()).unwrap_or_default();
+    let wanted: &[String] = if cfg!(target_os = "macos") {
+        &[format!("viewshot_{ver}_macos_universal.app.zip")]
+    } else {
+        &[format!("viewshot_{ver}_x64-setup.exe"), format!("viewshot_{ver}_portable_x64.exe")]
+    };
     Ok(UpdateInfo {
         current: current.into(),
         newer: !tag.is_empty() && version::is_newer(&tag, current),
-        latest: if tag.is_empty() { None } else { Some(tag.trim_start_matches('v').to_string()) },
+        installable: (cfg!(windows) || cfg!(target_os = "macos")) && wanted.iter().any(|w| names.contains(&w.as_str())),
+        latest: if tag.is_empty() { None } else { Some(ver) },
         url: v["html_url"].as_str().unwrap_or(RELEASES_PAGE).to_string(),
         notes: v["body"].as_str().unwrap_or("").chars().take(2000).collect(),
         published: v["published_at"].as_str().unwrap_or("").chars().take(10).collect(),
     })
+}
+
+/// Downloads, verifies, installs the new version and restarts.
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || updater::install(&app)).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -775,7 +786,7 @@ fn auto_update_check(app: &AppHandle) {
             }
             if info.newer {
                 let v = info.latest.unwrap_or_default();
-                toast(&app, &format!("{} {v}. {}", t("Đã có viewshot", "viewshot"), t("Mở Cài đặt > Cập nhật để tải.", "is available: Settings > Update.")));
+                toast(&app, &format!("{} {v}. {}", t("Đã có viewshot", "viewshot"), t("Mở Cài đặt > Cập nhật để cập nhật ngay.", "is available: Settings > Update.")));
             }
         }
     });
@@ -795,7 +806,7 @@ fn open_link(app: AppHandle, url: String) -> Result<(), String> {
 
 pub fn run() {
     let app = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| open_settings(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| open_settings(app, None)))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
@@ -823,6 +834,7 @@ pub fn run() {
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            updater::cleanup();
 
             let handle = app.handle().clone();
             *app.state::<AppState>().settings.lock().unwrap() = settings::load(&handle);
@@ -854,6 +866,7 @@ pub fn run() {
                     &get("toggle-pins"),
                     &item("close-pins", t("Đóng mọi ghim", "Close all pins").into())?,
                     &PredefinedMenuItem::separator(app)?,
+                    &item("update", t("Kiểm tra cập nhật…", "Check for updates…").into())?,
                     &item("settings", t("Cài đặt…", "Settings…").into())?,
                     &item("quit", t("Thoát viewshot", "Quit viewshot").into())?,
                 ],
@@ -902,7 +915,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             overlay_ready, overlay_close, overlay_hide, copy_image, save_image, pin_image, ocr_image, ocr_copy, copy_text, show_toast, run_action,
             pin_info, pin_copy, pin_save, pin_ocr, get_text, get_settings, set_settings, choose_folder,
-            get_hotkeys, set_hotkey, reset_hotkeys, pause_hotkeys, check_update, open_link
+            get_hotkeys, set_hotkey, reset_hotkeys, pause_hotkeys, check_update, install_update, open_link
         ])
         .build(tauri::generate_context!())
         .expect("error while building viewshot");

@@ -34,3 +34,18 @@ Certificate: subject "NTCOM CO., LTD", SHA-1 thumbprint `AEC2AE7C0866DC174A5DBBB
 2. `git tag v0.x.y && git push origin v0.x.y`: CI builds both systems and makes a draft release (macOS signed and notarized when the secrets exist).
 3. On the YubiKey PC: sign the Windows files (build-signed.ps1, upload with `gh release upload --clobber`, or sign-release.ps1).
 4. Publish the draft.
+
+## In-app updates
+
+Settings > Update installs a newer release by itself. It looks for these exact file names on the
+latest published release, so keep them as the kits write them:
+
+| System | Package | Checksums |
+| --- | --- | --- |
+| Windows, installed | `viewshot_<ver>_x64-setup.exe` (run with `/S`, restarts the app) | `SHA256SUMS.txt` |
+| Windows, portable | `viewshot_<ver>_portable_x64.exe` (replaces the running exe) | `SHA256SUMS.txt` |
+| macOS | `viewshot_<ver>_macos_universal.app.zip` (replaces the app bundle) | `SHA256SUMS-macos.txt` |
+
+Before installing, the app checks the SHA-256 against the checksums file and the code signature:
+Authenticode valid and signed by NTCOM on Windows; on macOS a valid signature accepted by Gatekeeper
+(notarized) from the same Team ID as the installed app. Any mismatch stops the update.

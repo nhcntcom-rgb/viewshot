@@ -89,6 +89,10 @@ Section "Install"
   WriteRegStr HKCU "${UNINST_KEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
   WriteRegDWORD HKCU "${UNINST_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINST_KEY}" "NoRepair" 1
+  ; In-app updates run the installer with /S: start the new version afterwards.
+  ${If} ${Silent}
+    Exec '"$INSTDIR\viewshot.exe"'
+  ${EndIf}
 SectionEnd
 
 Section "Uninstall"

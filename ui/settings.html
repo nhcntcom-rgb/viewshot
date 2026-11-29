@@ -40,6 +40,9 @@
   a { color: var(--accent); text-decoration: none; cursor: pointer; }
   a:hover { text-decoration: underline; }
   .contact { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+  #prog { margin-top: 12px; }
+  #progbar { height: 8px; border-radius: 4px; background: var(--panel); overflow: hidden; }
+  #progfill { height: 100%; width: 0; background: var(--accent); transition: width .15s; }
   #upd { margin-top: 12px; padding: 12px; border-radius: 8px; background: var(--panel); display: none; white-space: pre-wrap; line-height: 1.45; }
 </style>
 </head>
@@ -71,7 +74,9 @@
 <section class="page" id="p-update">
   <div class="row"><span data-t="Phiên bản đang dùng|Installed version"></span><b id="cur"></b></div>
   <div class="row"><span data-t="Tự kiểm tra bản mới mỗi ngày một lần|Check for a new version once a day"></span><input type="checkbox" id="check_updates2"></div>
-  <div class="bar"><button class="btn primary" id="checknow" data-t="Kiểm tra cập nhật|Check for updates"></button><button class="btn" id="dl" hidden data-t="Tải bản mới|Download"></button></div>
+  <div class="bar"><button class="btn primary" id="checknow" data-t="Kiểm tra cập nhật|Check for updates"></button>
+    <span><button class="btn" id="dl" hidden data-t="Xem trang tải|Release page"></button> <button class="btn primary" id="install" hidden data-t="Cập nhật ngay|Update now"></button></span></div>
+  <div id="prog" hidden><div id="progbar"><div id="progfill"></div></div><div id="progtext" class="muted"></div></div>
   <div id="upd"></div>
   <div class="muted" data-t="Chỉ hỏi GitHub số phiên bản mới nhất, không gửi dữ liệu nào đi.|Only the latest version number is read from GitHub; nothing is sent."></div>
 </section>
@@ -119,6 +124,7 @@ function show(id) {
   document.querySelectorAll('.page').forEach((p) => p.classList.toggle('on', p.id === 'p-' + id));
   if (id !== 'hotkeys') stopEdit(false);
 }
+window.show = show;
 TABS.forEach(([id, name]) => {
   const b = document.createElement('button');
   b.textContent = name; b.dataset.id = id; b.onclick = () => show(id);
@@ -271,11 +277,12 @@ $('hkreset').onclick = async () => { stopEdit(true); renderHotkeys(await invoke(
 
 // Update
 let dlUrl = '';
+const mb = (n) => (n / 1048576).toFixed(1) + ' MB';
 $('checknow').onclick = async () => {
   const box = $('upd');
   box.style.display = 'block';
   box.textContent = T('Đang kiểm tra…', 'Checking…');
-  $('dl').hidden = true;
+  $('dl').hidden = $('install').hidden = true;
   try {
     const u = await invoke('check_update');
     dlUrl = u.url;
@@ -283,12 +290,43 @@ $('checknow').onclick = async () => {
     else if (u.newer) {
       box.textContent = T(`Có bản mới ${u.latest}`, `New version ${u.latest}`) + (u.published ? ` (${u.published})` : '') + (u.notes ? '\n\n' + u.notes : '');
       $('dl').hidden = false;
+      $('install').hidden = !u.installable;
     } else box.textContent = T(`Bạn đang dùng bản mới nhất (${u.current}).`, `You have the latest version (${u.current}).`);
   } catch (e) {
     box.textContent = T('Không kiểm tra được: ', 'Check failed: ') + e;
   }
 };
 $('dl').onclick = () => dlUrl && invoke('open_link', { url: dlUrl });
+
+TAURI.event.listen('update-progress', (e) => {
+  const p = e.payload;
+  $('prog').hidden = false;
+  if (p.stage === 'download') {
+    const pct = p.total ? Math.round((p.done / p.total) * 100) : 0;
+    $('progfill').style.width = pct + '%';
+    $('progtext').textContent = T('Đang tải ', 'Downloading ') + mb(p.done) + (p.total ? ' / ' + mb(p.total) + ` (${pct}%)` : '');
+  } else if (p.stage === 'verify') {
+    $('progfill').style.width = '100%';
+    $('progtext').textContent = T('Đang kiểm tra mã SHA-256 và chữ ký số…', 'Checking SHA-256 and code signature…');
+  } else if (p.stage === 'install') {
+    $('progtext').textContent = T('Đang cài, viewshot sẽ tự mở lại…', 'Installing, viewshot will restart…');
+  }
+});
+
+$('install').onclick = async () => {
+  $('install').disabled = $('checknow').disabled = true;
+  $('prog').hidden = false;
+  $('progfill').style.width = '0';
+  $('progtext').textContent = T('Bắt đầu tải…', 'Starting download…');
+  try {
+    await invoke('install_update');
+  } catch (e) {
+    $('progtext').textContent = T('Không cập nhật được: ', 'Update failed: ') + e;
+    $('install').disabled = $('checknow').disabled = false;
+  }
+};
+
+if (location.hash === '#update') setTimeout(() => $('checknow').click(), 300);
 
 load();
 </script>
