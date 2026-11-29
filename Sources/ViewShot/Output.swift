@@ -1,6 +1,6 @@
 import AppKit
 import UniformTypeIdentifiers
-import SnipCore
+import ViewShotCore
 
 /// Copy, save and file helpers for finished captures.
 enum Output {
@@ -63,6 +63,6 @@ enum Output {
 
     static func autoSaveIfWanted(_ cg: CGImage) {
         guard Preferences.autoSave else { return }
-        do { try saveToFolder(cg) } catch { NSLog("SnipLite: auto save failed: \(error.localizedDescription)") }
+        do { try saveToFolder(cg) } catch { NSLog("viewshot: auto save failed: \(error.localizedDescription)") }
     }
 }

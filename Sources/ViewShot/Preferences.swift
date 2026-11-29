@@ -1,5 +1,5 @@
 import AppKit
-import SnipCore
+import ViewShotCore
 
 /// Settings stored in UserDefaults (one plist, delete it to get the defaults back).
 enum Preferences {

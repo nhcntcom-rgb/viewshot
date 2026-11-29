@@ -1,4 +1,4 @@
-# SnipLite for macOS
+# viewshot
 
 Công cụ chụp màn hình và ghim ảnh gọn nhẹ cho macOS, viết bằng Swift thuần (AppKit, ScreenCaptureKit, Vision).
 Đây là bản **clean-room**: viết mới hoàn toàn theo mô tả tính năng của [sniplite](https://github.com/MrTangLuyao/sniplite)
@@ -44,8 +44,8 @@ Phím F trên bàn phím Mac cần giữ **fn**, hoặc bật "Dùng phím F1, F
 
 ## Cài đặt
 
-Tải `SnipLite-<phiên bản>-macOS.zip` ở tab Actions (artifact) hoặc Releases, giải nén, kéo `SnipLite.app` vào Applications.
-Lần đầu chạy: macOS hỏi quyền **Ghi màn hình & âm thanh hệ thống**; bật SnipLite rồi mở lại ứng dụng.
+Tải `viewshot-<phiên bản>-macOS.zip` ở tab Actions (artifact) hoặc Releases, giải nén, kéo `viewshot.app` vào Applications.
+Lần đầu chạy: macOS hỏi quyền **Ghi màn hình & âm thanh hệ thống**; bật viewshot rồi mở lại ứng dụng.
 Bản build ad-hoc chưa công chứng (notarize), nên lần đầu cần chuột phải > Mở.
 
 Yêu cầu macOS 14 Sonoma trở lên, chạy được trên Apple Silicon và Intel.
@@ -54,8 +54,8 @@ Yêu cầu macOS 14 Sonoma trở lên, chạy được trên Apple Silicon và I
 
 ```bash
 swift test                            # kiểm thử phần lõi
-swift run SnipLiteMac                 # chạy thử (không có bundle, quyền ghi màn hình gắn với Terminal)
-VERSION=0.1.0 scripts/build-app.sh    # tạo build/SnipLite.app và zip (universal)
+swift run ViewShot                    # chạy thử (không có bundle, quyền ghi màn hình gắn với Terminal)
+VERSION=0.1.0 scripts/build-app.sh    # tạo build/viewshot.app và zip (universal)
 ```
 
 Ký để phân phối: `SIGN_IDENTITY="Developer ID Application: ..." scripts/build-app.sh`, sau đó `xcrun notarytool submit`.
@@ -63,9 +63,9 @@ Ký để phân phối: `SIGN_IDENTITY="Developer ID Application: ..." scripts/b
 ## Cấu trúc
 
 ```
-Sources/SnipCore/      logic thuần (hình học, tên tệp, dàn chữ OCR thành dòng/bảng), có unit test
-Sources/SnipLiteMac/   ứng dụng: menu bar, phím tắt, màn phủ chụp, công cụ vẽ, ghim, OCR, cài đặt
-Tests/SnipCoreTests/   XCTest
+Sources/ViewShotCore/  logic thuần (hình học, tên tệp, dàn chữ OCR thành dòng/bảng), có unit test
+Sources/ViewShot/      ứng dụng: menu bar, phím tắt, màn phủ chụp, công cụ vẽ, ghim, OCR, cài đặt
+Tests/ViewShotCoreTests/ XCTest
 scripts/build-app.sh   đóng gói .app + zip
 ```
 

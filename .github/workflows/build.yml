@@ -25,5 +25,5 @@ jobs:
           VERSION="$VERSION" bash scripts/build-app.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: SnipLite-macOS
+          name: viewshot-macOS
           path: build/*.zip

@@ -1,5 +1,5 @@
 import XCTest
-@testable import SnipCore
+@testable import ViewShotCore
 
 final class GeometryTests: XCTestCase {
     func testRectFromAnyDirection() {
@@ -45,8 +45,8 @@ final class FileNamerTests: XCTestCase {
     func testPatterns() {
         let d = Date(timeIntervalSince1970: 0)
         let utc = TimeZone(identifier: "UTC")!
-        XCTAssertEqual(FileNamer.baseName(pattern: .dateTime, date: d, timeZone: utc), "SnipLite_1970-01-01_00-00-00")
-        XCTAssertEqual(FileNamer.baseName(pattern: .compact, date: d, timeZone: utc), "SnipLite_19700101_000000")
+        XCTAssertEqual(FileNamer.baseName(pattern: .dateTime, date: d, timeZone: utc), "viewshot_1970-01-01_00-00-00")
+        XCTAssertEqual(FileNamer.baseName(pattern: .compact, date: d, timeZone: utc), "viewshot_19700101_000000")
         XCTAssertEqual(FileNamer.baseName(pattern: .screenshot, date: d, timeZone: utc), "Screenshot 1970-01-01 at 00.00.00")
     }
 

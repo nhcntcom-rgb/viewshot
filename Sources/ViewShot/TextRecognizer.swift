@@ -1,6 +1,6 @@
 import AppKit
 import Vision
-import SnipCore
+import ViewShotCore
 
 /// On-device text recognition with the Vision framework (nothing leaves the Mac).
 enum TextRecognizer {

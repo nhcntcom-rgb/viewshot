@@ -21,7 +21,7 @@ final class HotKeyCenter {
     @discardableResult
     func register(_ combo: Combo, _ action: @escaping () -> Void) -> Bool {
         installHandler()
-        let id = EventHotKeyID(signature: OSType(0x534E_4C50), id: nextID) // 'SNLP'
+        let id = EventHotKeyID(signature: OSType(0x5657_5354), id: nextID) // 'VWST'
         var ref: EventHotKeyRef?
         let status = RegisterEventHotKey(UInt32(combo.keyCode), UInt32(combo.modifiers), id, GetApplicationEventTarget(), 0, &ref)
         guard status == noErr, let ref else { return false }

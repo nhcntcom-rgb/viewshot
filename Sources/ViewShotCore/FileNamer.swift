@@ -2,8 +2,8 @@ import Foundation
 
 /// File name patterns offered in Settings.
 public enum FileNamePattern: String, CaseIterable, Identifiable {
-    case dateTime = "SnipLite_yyyy-MM-dd_HH-mm-ss"
-    case compact = "SnipLite_yyyyMMdd_HHmmss"
+    case dateTime = "viewshot_yyyy-MM-dd_HH-mm-ss"
+    case compact = "viewshot_yyyyMMdd_HHmmss"
     case dateOnly = "yyyy-MM-dd HH.mm.ss"
     case screenshot = "'Screenshot' yyyy-MM-dd 'at' HH.mm.ss"
 
@@ -18,8 +18,8 @@ public enum FileNamer {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.timeZone = timeZone
-        // "SnipLite" is literal text; quote it so the formatter does not read it as fields.
-        f.dateFormat = pattern.rawValue.replacingOccurrences(of: "SnipLite", with: "'SnipLite'")
+        // "viewshot" is literal text; quote it so the formatter does not read it as fields.
+        f.dateFormat = pattern.rawValue.replacingOccurrences(of: "viewshot", with: "'viewshot'")
         return f.string(from: date)
     }
 

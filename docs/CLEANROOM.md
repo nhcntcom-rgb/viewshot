@@ -1,6 +1,6 @@
 # Clean-room notes
 
-SnipLite for macOS is an independent implementation. It shares no code with
+viewshot (macOS) is an independent implementation. It shares no code with
 [sniplite](https://github.com/MrTangLuyao/sniplite) (Windows, C and x86-64 assembly, MIT).
 
 ## What was used as the specification

@@ -1,5 +1,5 @@
 import AppKit
-import SnipCore
+import ViewShotCore
 
 /// What to do as soon as an area is chosen (F4 / Shift+F4 start a capture that reads text right away).
 enum CaptureIntent { case normal, readText, copyText }

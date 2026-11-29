@@ -1,12 +1,12 @@
 import AppKit
 import SwiftUI
 import ServiceManagement
-import SnipCore
+import ViewShotCore
 
 enum SettingsWindow {
     static func make() -> NSWindow {
         let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView()))
-        w.title = "SnipLite"
+        w.title = "viewshot"
         w.styleMask = [.titled, .closable]
         w.isReleasedWhenClosed = false
         w.center()

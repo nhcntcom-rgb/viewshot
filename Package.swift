@@ -2,19 +2,19 @@
 import PackageDescription
 
 let package = Package(
-    name: "SnipLiteMac",
+    name: "ViewShot",
     platforms: [.macOS(.v14)],
     products: [
-        .executable(name: "SnipLiteMac", targets: ["SnipLiteMac"])
+        .executable(name: "ViewShot", targets: ["ViewShot"])
     ],
     targets: [
         // Pure logic (geometry, file naming, OCR text layout); no AppKit, unit tested.
-        .target(name: "SnipCore", path: "Sources/SnipCore"),
+        .target(name: "ViewShotCore", path: "Sources/ViewShotCore"),
         .executableTarget(
-            name: "SnipLiteMac",
-            dependencies: ["SnipCore"],
-            path: "Sources/SnipLiteMac"
+            name: "ViewShot",
+            dependencies: ["ViewShotCore"],
+            path: "Sources/ViewShot"
         ),
-        .testTarget(name: "SnipCoreTests", dependencies: ["SnipCore"], path: "Tests/SnipCoreTests")
+        .testTarget(name: "ViewShotCoreTests", dependencies: ["ViewShotCore"], path: "Tests/ViewShotCoreTests")
     ]
 )

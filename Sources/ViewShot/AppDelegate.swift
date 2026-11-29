@@ -16,7 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func buildStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "scissors", accessibilityDescription: "SnipLite")
+        statusItem.button?.image = NSImage(systemSymbolName: "scissors", accessibilityDescription: "viewshot")
         let m = NSMenu()
         func add(_ title: String, _ sel: Selector, _ hint: [HotKeyCenter.Combo]) {
             let label = hint.isEmpty ? title : "\(title)    \(hint.map(\.label).joined(separator: " / "))"
