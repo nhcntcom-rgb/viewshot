@@ -9,4 +9,14 @@ canvas { display: block; outline: none; }
 #toolbar .sep { width: 1px; height: 18px; background: rgba(255,255,255,.2); margin: 0 4px; }
 #toolbar .sw { width: 16px; height: 16px; border-radius: 50%; border: 1px solid rgba(255,255,255,.5); margin: 0 2px; cursor: pointer; }
 #toolbar .sw.on { outline: 2px solid #fff; outline-offset: 1px; }
+#toolbar .sw.custom { position: relative; overflow: hidden; background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red); }
+#toolbar .sw.custom.on { background: var(--c, #888); }
+#toolbar .sw.custom input { position: absolute; inset: -6px; opacity: 0; cursor: pointer; }
+#subbar { position: absolute; display: flex; gap: 2px; align-items: center; padding: 4px 6px; background: rgba(28, 28, 30, .94);
+  border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,.35); cursor: default; font: 12px system-ui, sans-serif; color: #ddd; }
+#subbar .lbl { margin: 0 6px 0 2px; opacity: .75; }
+#subbar button { height: 28px; border: 0; border-radius: 6px; background: transparent; color: #f2f2f2; display: flex; align-items: center; gap: 5px; padding: 0 8px; cursor: pointer; font: inherit; }
+#subbar button:hover { background: rgba(255,255,255,.12); }
+#subbar button.on { background: rgba(22,119,229,.9); }
+#subbar svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .note { position: absolute; font: 600 14px system-ui, sans-serif; border: 1px dashed rgba(255,255,255,.8); background: rgba(255,255,255,.85); outline: none; padding: 2px 4px; min-width: 120px; }

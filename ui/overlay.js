@@ -4,6 +4,7 @@
 const canvas = document.getElementById('c');
 const ctx = canvas.getContext('2d');
 const bar = document.getElementById('toolbar');
+const sub = document.getElementById('subbar');
 
 const TOOLS = [
   ['rect', T('Hình chữ nhật', 'Rectangle'), '<rect x="4" y="6" width="16" height="12" rx="1"/>'],
@@ -17,6 +18,14 @@ const TOOLS = [
   ['spot', T('Làm nổi vùng', 'Spotlight'), '<circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>'],
 ];
 const COLORS = ['#ff3b30', '#ffcc00', '#34c759', '#0a84ff', '#ffffff', '#000000'];
+const MOSAIC_STYLES = [
+  ['pixel', T('Ô vuông', 'Pixelate'), '<path d="M4 4h5v5H4zM15 4h5v5h-5zM9.5 9.5h5v5h-5zM4 15h5v5H4zM15 15h5v5h-5z"/>'],
+  ['noise', T('Nhiễu', 'Noise'), '<path d="M5 6h.01M9 5h.01M14 6h.01M19 5h.01M6 10h.01M11 11h.01M16 10h.01M4 14h.01M9 15h.01M13 14h.01M18 15h.01M6 19h.01M11 18h.01M16 19h.01M20 18h.01"/>'],
+  ['solid', T('Khối đặc (theo màu đang chọn)', 'Solid block (current colour)'), '<rect x="4" y="6" width="16" height="12" rx="1" fill="currentColor"/>'],
+  ['glass', T('Kính lỏng', 'Liquid glass'), '<rect x="3.5" y="5.5" width="17" height="13" rx="4"/><path d="M7 9c1.5-1.3 3.5-1.6 5-1.2"/>'],
+];
+const savedStyle = localStorage.getItem('mosaicStyle');
+const savedColor = localStorage.getItem('color');
 const ICON = {
   undo: '<path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/>',
   ocr: '<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 9h8M12 9v7"/>',
@@ -31,9 +40,11 @@ function reset() {
   S = {
     bitmap: null, imgW: 0, imgH: 0, W: innerWidth, H: innerHeight, k: 1, windows: [], intent: 'normal', magnifier: true,
     phase: 'choosing', drag: null, sel: null, mouse: { x: 0, y: 0 }, candidates: [], ci: 0,
-    marks: [], current: null, tool: null, color: COLORS[0], width: 3, note: null, hint: '', busy: false,
+    marks: [], current: null, tool: null, color: savedColor || COLORS[0], width: 3,
+    mosaicStyle: MOSAIC_STYLES.some(([id]) => id === savedStyle) ? savedStyle : 'pixel', note: null, hint: '', busy: false,
   };
   bar.hidden = true;
+  sub.hidden = true;
   document.querySelectorAll('.note').forEach((n) => n.remove());
 }
 reset();
@@ -149,8 +160,12 @@ function drawMark(c, m, clip) {
     case 'mosaic': {
       const rr = intersect(r);
       if (rr.w < 2 || rr.h < 2) break;
-      if (!m.cache || m.cacheKey !== JSON.stringify(rr)) { m.cache = pixelate(rr); m.cacheKey = JSON.stringify(rr); }
-      c.imageSmoothingEnabled = false;
+      const style = m.style || 'pixel';
+      if (style === 'solid') { c.fillStyle = m.color; c.fillRect(rr.x, rr.y, rr.w, rr.h); break; }
+      const key = style + JSON.stringify(rr);
+      if (!m.cache || m.cacheKey !== key) { m.cache = obscure(style, rr); m.cacheKey = key; }
+      if (style === 'glass') { drawGlass(c, m.cache, rr); break; }
+      c.imageSmoothingEnabled = style !== 'pixel';
       c.drawImage(m.cache, rr.x, rr.y, rr.w, rr.h);
       break;
     }
@@ -171,6 +186,95 @@ function pixelate(r, block = 10) {
   tiny.height = Math.max(1, Math.round(r.h / block));
   tiny.getContext('2d').drawImage(S.bitmap, px.x, px.y, px.w, px.h, 0, 0, tiny.width, tiny.height);
   return tiny;
+}
+
+// Blur by scaling down then back up with smoothing; works in every webview (no ctx.filter).
+function blurred(r, factor) {
+  const px = pixelRect(r);
+  let w = Math.max(1, Math.round(px.w / factor)), h = Math.max(1, Math.round(px.h / factor));
+  let cur = document.createElement('canvas');
+  cur.width = w; cur.height = h;
+  const c0 = cur.getContext('2d');
+  c0.imageSmoothingQuality = 'high';
+  c0.drawImage(S.bitmap, px.x, px.y, px.w, px.h, 0, 0, w, h);
+  // A few doubling steps soften the blocks into a smooth blur.
+  while (w * 2 < px.w && h * 2 < px.h) {
+    const next = document.createElement('canvas');
+    next.width = w * 2; next.height = h * 2;
+    const cn = next.getContext('2d');
+    cn.imageSmoothingQuality = 'high';
+    cn.drawImage(cur, 0, 0, next.width, next.height);
+    cur = next; w = next.width; h = next.height;
+  }
+  return cur;
+}
+
+// Small deterministic random so a noise mark looks the same on screen and in the saved image.
+function rng(seed) {
+  let x = seed >>> 0 || 1;
+  return () => { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; return (x >>> 0) / 4294967296; };
+}
+
+function noise(r) {
+  const px = pixelRect(r);
+  const out = document.createElement('canvas');
+  out.width = Math.max(1, px.w); out.height = Math.max(1, px.h);
+  const c = out.getContext('2d');
+  c.drawImage(blurred(r, 24), 0, 0, out.width, out.height);
+  const img = c.getImageData(0, 0, out.width, out.height), d = img.data;
+  const rand = rng(px.x * 7919 + px.y * 104729 + px.w * 31 + px.h);
+  for (let i = 0; i < d.length; i += 4) {
+    // Grey grain over the softened colours: dark/light speckles hide every letter.
+    const lum = 0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2];
+    const g = rand() * 255;
+    const v = lum * 0.35 + g * 0.65;
+    d[i] = d[i + 1] = d[i + 2] = v;
+  }
+  c.putImageData(img, 0, 0);
+  return out;
+}
+
+function obscure(style, r) {
+  if (style === 'noise') return noise(r);
+  if (style === 'glass') return blurred(r, 18);
+  return pixelate(r);
+}
+
+function drawGlass(c, img, r) {
+  const rad = Math.min(16, r.w / 4, r.h / 4);
+  const path = (inset = 0) => { c.beginPath(); c.roundRect(r.x + inset, r.y + inset, r.w - inset * 2, r.h - inset * 2, Math.max(0, rad - inset)); };
+  // Floating shadow so the pane stands off the page.
+  c.save();
+  c.shadowColor = 'rgba(0,0,0,.32)'; c.shadowBlur = 18; c.shadowOffsetY = 4;
+  path(); c.fillStyle = 'rgba(128,128,128,.35)'; c.fill();
+  c.restore();
+  c.save();
+  path(); c.clip();
+  c.imageSmoothingEnabled = true;
+  c.drawImage(img, r.x, r.y, r.w, r.h);
+  // Milky tint, brighter at the top like light through glass.
+  const g = c.createLinearGradient(0, r.y, 0, r.y + r.h);
+  g.addColorStop(0, 'rgba(255,255,255,.34)');
+  g.addColorStop(0.5, 'rgba(255,255,255,.10)');
+  g.addColorStop(1, 'rgba(255,255,255,.20)');
+  c.fillStyle = g;
+  c.fillRect(r.x, r.y, r.w, r.h);
+  // Diagonal sheen.
+  const d = c.createLinearGradient(r.x, r.y, r.x + r.w * 0.6, r.y + r.h * 0.6);
+  d.addColorStop(0, 'rgba(255,255,255,.30)');
+  d.addColorStop(0.35, 'rgba(255,255,255,0)');
+  c.fillStyle = d;
+  c.fillRect(r.x, r.y, r.w, r.h);
+  // Edge refraction: a darker band just inside the rim.
+  c.lineWidth = 6;
+  c.strokeStyle = 'rgba(0,0,0,.08)';
+  path(3); c.stroke();
+  c.restore();
+  // Rims: bright outer line, fine dark line, so it reads on light and dark pages.
+  c.save();
+  c.lineWidth = 1.5; c.strokeStyle = 'rgba(255,255,255,.9)'; path(0.75); c.stroke();
+  c.lineWidth = 1; c.strokeStyle = 'rgba(0,0,0,.18)'; path(-0.5); c.stroke();
+  c.restore();
 }
 
 function draw() {
@@ -285,9 +389,18 @@ function buildToolbar() {
   COLORS.forEach((c) => {
     const s = document.createElement('div');
     s.className = 'sw'; s.style.background = c; s.dataset.color = c;
-    s.addEventListener('mousedown', (e) => { e.stopPropagation(); S.color = c; syncToolbar(); });
+    s.addEventListener('mousedown', (e) => { e.stopPropagation(); setColor(c); });
     bar.appendChild(s);
   });
+  // Any colour: the system colour picker.
+  const pick = document.createElement('label');
+  pick.className = 'sw custom'; pick.title = T('Màu khác…', 'Other colour…');
+  const input = document.createElement('input');
+  input.type = 'color'; input.value = COLORS.includes(S.color) ? '#ff3b30' : S.color;
+  input.addEventListener('mousedown', (e) => e.stopPropagation());
+  input.addEventListener('input', () => setColor(input.value));
+  pick.appendChild(input);
+  bar.appendChild(pick);
   sep();
   btn(svg(ICON.undo), `${T('Hoàn tác', 'Undo')} (${MOD}Z)`, undo);
   btn(svg(ICON.ocr), `${T('Đọc chữ', 'Read text')} (${MOD}O)`, readText);
@@ -298,9 +411,51 @@ function buildToolbar() {
   syncToolbar();
 }
 
+function setColor(c) {
+  S.color = c;
+  localStorage.setItem('color', c);
+  syncToolbar();
+}
+
+function buildSubbar() {
+  sub.innerHTML = '';
+  const label = document.createElement('span');
+  label.className = 'lbl';
+  label.textContent = T('Kiểu làm mờ:', 'Blur style:');
+  sub.appendChild(label);
+  MOSAIC_STYLES.forEach(([id, tip, path]) => {
+    const b = document.createElement('button');
+    b.innerHTML = svg(path) + `<span>${tip.split(' (')[0]}</span>`;
+    b.title = tip; b.dataset.style = id;
+    b.addEventListener('mousedown', (e) => e.stopPropagation());
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      S.mosaicStyle = id;
+      localStorage.setItem('mosaicStyle', id);
+      syncToolbar();
+    });
+    sub.appendChild(b);
+  });
+}
+
 function syncToolbar() {
   bar.querySelectorAll('button[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === S.tool));
-  bar.querySelectorAll('.sw').forEach((s) => s.classList.toggle('on', s.dataset.color === S.color));
+  let known = false;
+  bar.querySelectorAll('.sw[data-color]').forEach((s) => { const on = s.dataset.color === S.color; known ||= on; s.classList.toggle('on', on); });
+  const custom = bar.querySelector('.sw.custom');
+  if (custom) { custom.classList.toggle('on', !known); if (!known) custom.style.setProperty('--c', S.color); }
+  if (!sub.childElementCount) buildSubbar();
+  sub.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.style === S.mosaicStyle));
+  sub.hidden = bar.hidden || S.tool !== 'mosaic';
+  placeSubbar();
+}
+
+function placeSubbar() {
+  if (sub.hidden) return;
+  const bx = parseFloat(bar.style.left) || 0, by = parseFloat(bar.style.top) || 0;
+  const below = by + bar.offsetHeight + 6 + sub.offsetHeight < S.H - 4;
+  sub.style.left = Math.max(4, Math.min(bx, S.W - sub.offsetWidth - 4)) + 'px';
+  sub.style.top = (below ? by + bar.offsetHeight + 6 : by - sub.offsetHeight - 6) + 'px';
 }
 
 function showToolbar() {
@@ -319,6 +474,7 @@ function placeToolbar() {
   x = Math.max(4, Math.min(x, S.W - w - 4));
   bar.style.left = x + 'px';
   bar.style.top = y + 'px';
+  placeSubbar();
 }
 
 // MARK: mouse
@@ -364,7 +520,7 @@ canvas.addEventListener('mousedown', (e) => {
     const h = hitHandle(S.sel, p);
     if (h) { S.drag = { type: 'resize', handle: h }; return; }
     if (inside(S.sel, p)) { S.drag = { type: 'move', start: p, orig: { ...S.sel } }; return; }
-    S.marks = []; S.phase = 'choosing'; bar.hidden = true;
+    S.marks = []; S.phase = 'choosing'; bar.hidden = true; sub.hidden = true;
   }
   S.drag = { type: 'create', start: p };
   S.sel = { x: p.x, y: p.y, w: 0, h: 0 };
@@ -392,7 +548,7 @@ canvas.addEventListener('wheel', (e) => {
 
 function stepBack() {
   if (S.phase === 'chosen') {
-    S.phase = 'choosing'; S.marks = []; S.tool = null; bar.hidden = true;
+    S.phase = 'choosing'; S.marks = []; S.tool = null; bar.hidden = true; sub.hidden = true;
     updateCandidates(); draw();
   } else close();
 }
@@ -409,7 +565,7 @@ function choose() {
 // MARK: marks
 
 function startMark(p) {
-  const m = { tool: S.tool, color: S.color, width: S.width, points: [p, p] };
+  const m = { tool: S.tool, color: S.color, width: S.width, points: [p, p], style: S.mosaicStyle };
   if (S.tool === 'text') return startNote(p);
   if (S.tool === 'counter') {
     m.number = S.marks.filter((x) => x.tool === 'counter').length + 1;
