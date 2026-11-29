@@ -262,63 +262,31 @@ function noise(r) {
 
 function obscure(style, r) {
   if (style === 'noise') return noise(r);
-  if (style === 'glass') return glass(r);
+  if (style === 'glass') return blurred(r, 18);
   return pixelate(r);
 }
 
-// Frosted glass block: square like the solid block, no rim or shadow. The content
-// below is blurred away, then covered by a milky layer and fine grain so no shape
-// shows through; only the colour tone of the page remains.
+// Liquid glass block: the 0.4.1 look (soft blur, milky tint, sheen) but square,
+// with no rim, inner band or shadow, so it sits flat like the solid block.
 function drawGlass(c, img, r) {
   c.save();
   c.beginPath(); c.rect(r.x, r.y, r.w, r.h); c.clip();
   c.imageSmoothingEnabled = true;
-  c.drawImage(img.base, r.x, r.y, r.w, r.h);
-  c.fillStyle = img.tint;
-  c.fillRect(r.x, r.y, r.w, r.h);
-  // light falling from the top, a faint diagonal sheen
+  c.drawImage(img, r.x, r.y, r.w, r.h);
+  // Milky tint, brighter at the top like light through glass.
   const g = c.createLinearGradient(0, r.y, 0, r.y + r.h);
-  g.addColorStop(0, 'rgba(255,255,255,.22)');
-  g.addColorStop(0.6, 'rgba(255,255,255,0)');
-  g.addColorStop(1, 'rgba(255,255,255,.08)');
+  g.addColorStop(0, 'rgba(255,255,255,.34)');
+  g.addColorStop(0.5, 'rgba(255,255,255,.10)');
+  g.addColorStop(1, 'rgba(255,255,255,.20)');
   c.fillStyle = g;
   c.fillRect(r.x, r.y, r.w, r.h);
-  const d = c.createLinearGradient(r.x, r.y, r.x + r.w, r.y + r.h);
-  d.addColorStop(0, 'rgba(255,255,255,0)');
-  d.addColorStop(0.45, 'rgba(255,255,255,.10)');
-  d.addColorStop(0.55, 'rgba(255,255,255,0)');
+  // Diagonal sheen.
+  const d = c.createLinearGradient(r.x, r.y, r.x + r.w * 0.6, r.y + r.h * 0.6);
+  d.addColorStop(0, 'rgba(255,255,255,.30)');
+  d.addColorStop(0.35, 'rgba(255,255,255,0)');
   c.fillStyle = d;
   c.fillRect(r.x, r.y, r.w, r.h);
-  c.drawImage(img.grain, r.x, r.y, r.w, r.h);
   c.restore();
-}
-
-// The pieces of a glass block: a very soft blur, a tint from the average colour,
-// and a grain layer (made once, so screen and saved image match).
-function glass(r) {
-  const base = blurred(r, 40);
-  const avg = document.createElement('canvas');
-  avg.width = avg.height = 1;
-  const ac = avg.getContext('2d', { willReadFrequently: true });
-  ac.drawImage(base, 0, 0, 1, 1);
-  const [R, G, B] = ac.getImageData(0, 0, 1, 1).data;
-  // Milky veil in the page's own tone: lighter pages get a white veil, dark pages a lifted dark one.
-  const lum = 0.3 * R + 0.59 * G + 0.11 * B;
-  const mix = (v) => Math.round(lum > 110 ? v + (255 - v) * 0.45 : v + (255 - v) * 0.18);
-  const tint = `rgba(${mix(R)},${mix(G)},${mix(B)},.72)`;
-  const px = pixelRect(r);
-  const grain = document.createElement('canvas');
-  grain.width = Math.max(1, px.w); grain.height = Math.max(1, px.h);
-  const gc = grain.getContext('2d');
-  const im = gc.createImageData(grain.width, grain.height), d = im.data;
-  const rand = rng(px.x * 131 + px.y * 977 + px.w * 7 + px.h);
-  for (let i = 0; i < d.length; i += 4) {
-    const v = rand() * 255;
-    d[i] = d[i + 1] = d[i + 2] = v;
-    d[i + 3] = 18; // faint frost texture
-  }
-  gc.putImageData(im, 0, 0);
-  return { base, tint, grain };
 }
 
 function draw() {
