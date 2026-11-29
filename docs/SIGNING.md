@@ -26,7 +26,7 @@ The private key never leaves the YubiKey, so Windows signing cannot run on GitHu
 - Full signed build (app, installer, uninstaller, MSI, portable): `scripts\windows\build-signed.ps1`
 - Or sign the files of a draft release made by CI: `scripts\windows\sign-release.ps1 -Tag v0.2.0`
 
-Certificate: subject "NTCOM CO., LTD", SHA-1 thumbprint `4B629BAA80EF44A0E3DAACDACC5F1822016D255F`, valid until 29/11/2027; timestamps from `http://ts.ssl.com`.
+Certificate: subject "NTCOM CO., LTD", SHA-1 thumbprint `AEC2AE7C0866DC174A5DBBB2F3CAB9940BCAF0EB`, validity: check with `certutil -user -store My AEC2AE7C0866DC174A5DBBB2F3CAB9940BCAF0EB`; timestamps from `http://ts.ssl.com`.
 
 ## Release steps
 

@@ -1,7 +1,7 @@
 {
   "bundle": {
     "windows": {
-      "signCommand": "signtool sign /sha1 4B629BAA80EF44A0E3DAACDACC5F1822016D255F /fd sha256 /tr http://ts.ssl.com /td sha256 /v %1"
+      "signCommand": "signtool sign /sha1 AEC2AE7C0866DC174A5DBBB2F3CAB9940BCAF0EB /fd sha256 /tr http://ts.ssl.com /td sha256 /v %1"
     }
   }
 }

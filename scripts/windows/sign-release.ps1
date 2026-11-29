@@ -10,7 +10,7 @@ Needs: GitHub CLI (gh auth login), signtool.exe, the YubiKey plugged in.
 param(
   [Parameter(Mandatory = $true)][string]$Tag,
   [string]$Repo = "nhcntcom-rgb/viewshot",
-  [string]$Thumbprint = "4B629BAA80EF44A0E3DAACDACC5F1822016D255F"
+  [string]$Thumbprint = "AEC2AE7C0866DC174A5DBBB2F3CAB9940BCAF0EB"
 )
 $ErrorActionPreference = "Stop"
 $dir = Join-Path $env:TEMP "viewshot-$Tag"

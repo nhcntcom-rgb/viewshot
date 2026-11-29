@@ -8,7 +8,7 @@ Needs: Rust (rustup), Node.js 20+, Visual Studio Build Tools (C++), signtool.exe
   powershell -ExecutionPolicy Bypass -File scripts\windows\build-signed.ps1
 #>
 param(
-  [string]$Thumbprint = "4B629BAA80EF44A0E3DAACDACC5F1822016D255F"
+  [string]$Thumbprint = "AEC2AE7C0866DC174A5DBBB2F3CAB9940BCAF0EB"
 )
 $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..\..")
@@ -19,9 +19,9 @@ if (-not $cert) { throw "Certificate $Thumbprint not in CurrentUser\My. Plug in 
 if (-not $cert.HasPrivateKey) { throw "Certificate found but no private key: install the YubiKey Smart Card Minidriver and replug the key." }
 
 $config = "src-tauri\tauri.windows-sign.json"
-if ($Thumbprint -ne "4B629BAA80EF44A0E3DAACDACC5F1822016D255F") {
+if ($Thumbprint -ne "AEC2AE7C0866DC174A5DBBB2F3CAB9940BCAF0EB") {
   $config = Join-Path $env:TEMP "viewshot-sign.json"
-  (Get-Content "src-tauri\tauri.windows-sign.json" -Raw) -replace "4B629BAA80EF44A0E3DAACDACC5F1822016D255F", $Thumbprint | Set-Content $config
+  (Get-Content "src-tauri\tauri.windows-sign.json" -Raw) -replace "AEC2AE7C0866DC174A5DBBB2F3CAB9940BCAF0EB", $Thumbprint | Set-Content $config
 }
 
 npm install

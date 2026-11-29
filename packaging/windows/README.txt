@@ -23,7 +23,7 @@ Nội dung bộ kit
 - sign.cmd / sign.ps1, version.txt
 
 Lỗi thường gặp
-- "Không thấy chứng thư": cắm lại YubiKey; chạy  certutil -user -repairstore My 4B629BAA80EF44A0E3DAACDACC5F1822016D255F
+- "Không thấy chứng thư": cắm lại YubiKey; chạy  certutil -user -repairstore My AEC2AE7C0866DC174A5DBBB2F3CAB9940BCAF0EB
 - "HasPrivateKey = False": cài YubiKey Smart Card Minidriver, kiểm dịch vụ SCardSvr và CertPropSvc đang chạy.
 - Ký thất bại vì timestamp: kiểm tra mạng rồi chạy lại.
 

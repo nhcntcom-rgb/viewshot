@@ -6,7 +6,7 @@ Kết quả: thư mục outputs\ gồm bộ cài, bản portable, SHA256SUMS.txt
 Windows sẽ hỏi PIN của YubiKey khi ký (3 chữ ký: app, trình gỡ cài, bộ cài).
 #>
 param(
-  [string]$Thumbprint = "4B629BAA80EF44A0E3DAACDACC5F1822016D255F",
+  [string]$Thumbprint = "AEC2AE7C0866DC174A5DBBB2F3CAB9940BCAF0EB",
   [string]$TimestampUrl = "http://ts.ssl.com"
 )
 $ErrorActionPreference = "Stop"
@@ -67,14 +67,33 @@ function Show-Diagnosis {
   }
   $scinfo = (certutil -scinfo -silent 2>&1 | Out-String) -replace "\s", ""
   if ($scinfo -match $Thumbprint) {
-    Write-Host "   - Chứng thư 4B62...255F: CÓ trên YubiKey, nhưng Windows chưa nạp vào kho"
+    Write-Host "   - Chứng thư ${Thumbprint}: CÓ trên YubiKey, nhưng Windows chưa nạp vào kho"
   } elseif ($scinfo -match "(?i)YubiKey") {
-    Write-Host "   - YubiKey đọc được nhưng không thấy chứng thư 4B62...255F trên khoá này (cắm nhầm khoá?)" -ForegroundColor Red
+    Write-Host "   - YubiKey đọc được nhưng không thấy chứng thư $Thumbprint trên khoá này (cắm nhầm khoá?)" -ForegroundColor Red
   }
   return $fixed
 }
 
+# Không thấy đúng vân tay: tự tìm chứng thư ký mã của NTCOM còn hạn, có khoá (chứng thư được cấp lại có vân tay mới).
+function Find-NtcomCodeSigningCert {
+  foreach ($store in "Cert:\CurrentUser\My", "Cert:\LocalMachine\My") {
+    $c = Get-ChildItem $store -CodeSigningCert -ErrorAction SilentlyContinue |
+      Where-Object { $_.HasPrivateKey -and $_.NotAfter -gt (Get-Date) -and $_.Subject -match "NTCOM" } |
+      Sort-Object NotAfter -Descending | Select-Object -First 1
+    if ($c) { $script:machineStore = ($store -like "*LocalMachine*"); return $c }
+  }
+  return $null
+}
+
 $cert = Get-SigningCert
+if (-not $cert -or -not $cert.HasPrivateKey) {
+  $auto = Find-NtcomCodeSigningCert
+  if ($auto) {
+    Write-Host "  Không thấy vân tay $Thumbprint, dùng chứng thư ký mã NTCOM tìm được: $($auto.Thumbprint)" -ForegroundColor Yellow
+    $Thumbprint = $auto.Thumbprint
+    $cert = $auto
+  }
+}
 if (-not $cert -or -not $cert.HasPrivateKey) {
   Write-Host "  Chưa thấy chứng thư có khoá, thử nạp lại từ YubiKey (certutil -user -repairstore)..."
   certutil -user -repairstore My $Thumbprint | Out-Null
@@ -89,11 +108,13 @@ while ((-not $cert -or -not $cert.HasPrivateKey) -and $attempt -lt 3) {
   if ($answer -eq "q") { exit 1 }
   certutil -user -repairstore My $Thumbprint | Out-Null
   $cert = Get-SigningCert
+  if (-not $cert) { $cert = Find-NtcomCodeSigningCert; if ($cert) { $Thumbprint = $cert.Thumbprint } }
 }
 if (-not $cert) { Fail "Vẫn không thấy chứng thư $Thumbprint. Gửi ảnh màn hình phần Chẩn đoán ở trên cho bộ phận kỹ thuật." }
 if (-not $cert.HasPrivateKey) { Fail "Có chứng thư nhưng không truy cập được khoá trên YubiKey (HasPrivateKey = False). Cài YubiKey Smart Card Minidriver rồi rút cắm lại khoá." }
 if ($cert.NotAfter -lt (Get-Date)) { Fail "Chứng thư đã hết hạn ngày $($cert.NotAfter)." }
 Write-Host "  $($cert.Subject)"
+Write-Host "  Vân tay: $Thumbprint"
 Write-Host "  Hiệu lực đến: $($cert.NotAfter)"
 if ($script:machineStore) { Write-Host "  (nằm trong kho LocalMachine)" }
 
