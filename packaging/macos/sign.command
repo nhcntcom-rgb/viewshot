@@ -40,12 +40,33 @@ if [ "$IDENTITY" != "-" ] && [ -z "${SKIP_NOTARY:-}" ]; then
   if xcrun notarytool history --keychain-profile "$PROFILE" >/dev/null 2>&1; then
     ok "đã có, lưu trong Keychain"
   else
-    echo "  Lần đầu: cần Apple ID và một mật khẩu ứng dụng (app-specific password)."
-    echo "  Tạo mật khẩu ứng dụng tại https://account.apple.com > Đăng nhập và bảo mật > Mật khẩu ứng dụng."
-    read -r -p "  Apple ID (email): " APPLE_ID
-    [ -n "$TEAM" ] || read -r -p "  Team ID (10 ký tự): " TEAM
-    xcrun notarytool store-credentials "$PROFILE" --apple-id "$APPLE_ID" --team-id "$TEAM" \
-      || fail "Không lưu được thông tin công chứng. Kiểm tra Apple ID, Team ID và mật khẩu ứng dụng."
+    echo "  Lần đầu cần lưu thông tin công chứng vào Keychain (lần sau không hỏi lại). Chọn cách:"
+    echo "    1) Khoá API App Store Connect (tệp AuthKey_XXXXXXXXXX.p8) - khuyên dùng, không cần mật khẩu Apple ID"
+    echo "    2) Apple ID + mật khẩu ứng dụng (app-specific password)"
+    saved=""
+    for attempt in 1 2 3; do
+      read -r -p "  Chọn 1 hoặc 2: " MODE
+      if [ "$MODE" = "1" ]; then
+        echo "  Tạo khoá: App Store Connect > Users and Access > Integrations > App Store Connect API > +, vai trò Developer."
+        read -r -p "  Kéo tệp AuthKey_....p8 vào cửa sổ này rồi Enter: " P8
+        # Terminal escapes spaces when a file is dropped; strip quotes, escapes and trailing blanks.
+        P8="$(printf '%s' "$P8" | sed -e "s/^[\"']//" -e "s/[\"'][[:space:]]*$//" -e 's/\\ / /g' -e 's/[[:space:]]*$//')"
+        [ -f "$P8" ] || { echo "  Không thấy tệp: $P8"; continue; }
+        KID="$(basename "$P8" | sed -nE 's/^AuthKey_([A-Z0-9]+)\.p8$/\1/p')"
+        if [ -n "$KID" ]; then echo "  Key ID: $KID"; else read -r -p "  Key ID: " KID; fi
+        read -r -p "  Issuer ID (dạng xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx): " ISSUER
+        if xcrun notarytool store-credentials "$PROFILE" --key "$P8" --key-id "$KID" --issuer "$ISSUER"; then saved=1; break; fi
+        echo "  Không lưu được: kiểm tra Key ID, Issuer ID và tệp .p8 (khoá phải còn hiệu lực)."
+      elif [ "$MODE" = "2" ]; then
+        echo "  Mật khẩu ứng dụng tạo tại https://account.apple.com > Đăng nhập và bảo mật > Mật khẩu ứng dụng."
+        read -r -p "  Apple ID (email chính của tài khoản thuộc team ${TEAM:-?}): " APPLE_ID
+        [ -n "$TEAM" ] || read -r -p "  Team ID (10 ký tự): " TEAM
+        if xcrun notarytool store-credentials "$PROFILE" --apple-id "$APPLE_ID" --team-id "$TEAM"; then saved=1; break; fi
+        echo "  Apple báo sai thông tin (401). Thường do: Apple ID không thuộc team $TEAM, mật khẩu ứng dụng tạo"
+        echo "  trên Apple ID khác, nhập email phụ thay vì email chính, hoặc Apple ID do tổ chức quản lý. Thử cách 1."
+      fi
+    done
+    [ -n "$saved" ] || fail "Chưa lưu được thông tin công chứng. Chạy lại khi đã có khoá API hoặc đúng Apple ID của team ${TEAM:-?}."
     ok "đã lưu vào Keychain, lần sau không hỏi lại"
   fi
 fi
