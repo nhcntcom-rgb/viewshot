@@ -446,7 +446,7 @@ final class CaptureView: NSView, NSTextFieldDelegate {
     func perform(_ action: CaptureToolbar.Action) {
         switch action {
         case .undo: undo()
-        case .copy: copy()
+        case .copy: copyCapture()
         case .save: save()
         case .pin: pin()
         case .ocr: readText()
@@ -484,7 +484,7 @@ final class CaptureView: NSView, NSTextFieldDelegate {
         return w.convertToScreen(convert(selection, to: nil))
     }
 
-    func copy() {
+    func copyCapture() {
         guard let cg = render() else { return }
         Output.copy(cg, scale: scale)
         Output.autoSaveIfWanted(cg)
@@ -538,7 +538,7 @@ final class CaptureView: NSView, NSTextFieldDelegate {
         let step: CGFloat = shift ? 10 : 1
         switch e.keyCode {
         case 53: controller?.close(); return // Esc
-        case 36, 76: if phase == .chosen { copy() }; return // Return, Enter
+        case 36, 76: if phase == .chosen { copyCapture() }; return // Return, Enter
         case 123: nudge(-step, 0); return
         case 124: nudge(step, 0); return
         case 125: nudge(0, step); return
@@ -550,7 +550,7 @@ final class CaptureView: NSView, NSTextFieldDelegate {
             case "s": if phase == .chosen { save() }
             case "t": if phase == .chosen { pin() }
             case "o": if phase == .chosen { readText() }
-            case "c": if phase == .chosen && shift { copyText() } else if phase == .chosen { copy() }
+            case "c": if phase == .chosen && shift { copyText() } else if phase == .chosen { copyCapture() }
             case "z": undo()
             default: super.keyDown(with: e)
             }
