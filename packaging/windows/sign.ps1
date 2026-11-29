@@ -206,7 +206,13 @@ Write-Host ""
 Get-ChildItem $out | ForEach-Object { Write-Host ("  {0,-48} {1,8:N0} KB" -f $_.Name, ($_.Length / 1KB)) }
 Step "Chuyển bộ cài đã ký"
 $files = @((Join-Path $out $setupName), (Join-Path $out $portableName), (Join-Path $out "SHA256SUMS.txt"))
+# gh may be installed but not on PATH yet (window opened before the install): try the default folders.
 $gh = Get-Command gh -ErrorAction SilentlyContinue
+if (-not $gh) {
+  foreach ($p in @("$env:ProgramFiles\GitHub CLI\gh.exe", "$env:LOCALAPPDATA\Programs\GitHub CLI\gh.exe")) {
+    if (Test-Path $p) { Set-Alias gh $p -Scope Script; $gh = Get-Command gh -ErrorAction SilentlyContinue; break }
+  }
+}
 if ($gh) {
   & gh auth status *> $null
   if ($LASTEXITCODE -eq 0) {
