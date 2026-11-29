@@ -1,6 +1,7 @@
 //! Settings kept in one JSON file in the app config folder; delete it to get the defaults back.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
 
@@ -18,6 +19,12 @@ pub struct Settings {
     /// "auto" or a BCP-47 tag such as "vi" / "en-US".
     pub ocr_language: String,
     pub autostart: bool,
+    /// action -> accelerator ("Shift+F1", "PrintScreen"); missing means the default, "" means none.
+    pub hotkeys: BTreeMap<String, String>,
+    /// Ask GitHub once a day whether there is a newer version.
+    pub check_updates: bool,
+    /// Unix time of the last automatic update check.
+    pub last_update_check: i64,
 }
 
 impl Default for Settings {
@@ -31,6 +38,9 @@ impl Default for Settings {
             magnifier: true,
             ocr_language: "auto".into(),
             autostart: false,
+            hotkeys: BTreeMap::new(),
+            check_updates: true,
+            last_update_check: 0,
         }
     }
 }

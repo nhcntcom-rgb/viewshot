@@ -1,6 +1,6 @@
 [package]
 name = "viewshot"
-version = "0.2.0"
+version = "0.3.0"
 description = "Screenshot and pin tool for Windows and macOS"
 authors = ["NTCOM Co., Ltd."]
 license = "MIT"
@@ -28,6 +28,8 @@ png = "0.17"
 jpeg-encoder = "0.6"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 sys-locale = "0.3"
+ureq = "2"
+tauri-plugin-opener = "2"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = [

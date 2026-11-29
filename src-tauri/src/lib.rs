@@ -1,4 +1,6 @@
 mod capture;
+mod hotkey_text;
+mod version;
 mod layout;
 mod naming;
 mod ocr;
@@ -13,10 +15,11 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 use tauri::ipc::{InvokeBody, Request};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri_plugin_opener::OpenerExt;
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 use capture::Frame;
 use settings::Settings;
@@ -43,6 +46,10 @@ struct AppState {
     pins_hidden: AtomicBool,
     capturing: AtomicBool,
     settings: Mutex<Settings>,
+    /// Hotkeys currently registered with the system, and their action.
+    registered: Mutex<Vec<(Shortcut, String)>>,
+    /// Tray menu items per action with their base title, to show the current hotkey.
+    menu_items: Mutex<HashMap<String, (MenuItem<tauri::Wry>, String)>>,
 }
 
 impl AppState {
@@ -272,8 +279,8 @@ fn open_settings(app: &AppHandle) {
     }
     let _ = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
         .title(t("viewshot - Cài đặt", "viewshot - Settings"))
-        .inner_size(580.0, 680.0)
-        .resizable(true)
+        .inner_size(620.0, 560.0)
+        .resizable(false)
         .center()
         .build()
         .map(|w| w.set_focus());
@@ -399,42 +406,72 @@ fn dispatch(app: &AppHandle, action: &str) {
 
 // MARK: shortcuts
 
-struct Hotkey {
-    shortcut: Shortcut,
-    action: &'static str,
-    label: &'static str,
+const ACTIONS: &[&str] = &["capture", "quick", "pin-clipboard", "toggle-pins", "ocr", "ocr-copy"];
+
+/// Defaults: the F-keys of the original on Windows; Option+Command+digit on macOS,
+/// where F-keys need fn.
+fn default_hotkey(action: &str) -> &'static str {
+    let mac = cfg!(target_os = "macos");
+    match action {
+        "capture" => if mac { "Alt+Super+Digit1" } else { "F1" },
+        "quick" => if mac { "Alt+Super+Digit2" } else { "Shift+F1" },
+        "pin-clipboard" => if mac { "Alt+Super+Digit3" } else { "F3" },
+        "toggle-pins" => if mac { "Shift+Alt+Super+Digit3" } else { "Shift+F3" },
+        "ocr" => if mac { "Alt+Super+Digit4" } else { "F4" },
+        "ocr-copy" => if mac { "Shift+Alt+Super+Digit4" } else { "Shift+F4" },
+        _ => "",
+    }
 }
 
-fn hotkeys() -> &'static [Hotkey] {
-    static LIST: OnceLock<Vec<Hotkey>> = OnceLock::new();
-    LIST.get_or_init(|| {
-        // Option+Command on macOS, Ctrl+Alt on Windows: work on keyboards where F-keys need fn.
-        let alt = if cfg!(target_os = "macos") { Modifiers::ALT | Modifiers::SUPER } else { Modifiers::ALT | Modifiers::CONTROL };
-        let (a1, a2, a3, a4, a3s, a4s) = if cfg!(target_os = "macos") {
-            ("⌥⌘1", "⌥⌘2", "⌥⌘3", "⌥⌘4", "⇧⌥⌘3", "⇧⌥⌘4")
-        } else {
-            ("Ctrl+Alt+1", "Ctrl+Alt+2", "Ctrl+Alt+3", "Ctrl+Alt+4", "Ctrl+Alt+Shift+3", "Ctrl+Alt+Shift+4")
-        };
-        let k = |m: Option<Modifiers>, c: Code, action, label| Hotkey { shortcut: Shortcut::new(m, c), action, label };
-        vec![
-            k(None, Code::F1, "capture", "F1"),
-            k(Some(alt), Code::Digit1, "capture", a1),
-            k(Some(Modifiers::SHIFT), Code::F1, "quick", "Shift+F1"),
-            k(Some(alt), Code::Digit2, "quick", a2),
-            k(None, Code::F3, "pin-clipboard", "F3"),
-            k(Some(alt), Code::Digit3, "pin-clipboard", a3),
-            k(Some(Modifiers::SHIFT), Code::F3, "toggle-pins", "Shift+F3"),
-            k(Some(alt | Modifiers::SHIFT), Code::Digit3, "toggle-pins", a3s),
-            k(None, Code::F4, "ocr", "F4"),
-            k(Some(alt), Code::Digit4, "ocr", a4),
-            k(Some(Modifiers::SHIFT), Code::F4, "ocr-copy", "Shift+F4"),
-            k(Some(alt | Modifiers::SHIFT), Code::Digit4, "ocr-copy", a4s),
-        ]
-    })
+fn hotkey_for(s: &Settings, action: &str) -> String {
+    s.hotkeys.get(action).cloned().unwrap_or_else(|| default_hotkey(action).to_string())
 }
 
-fn labels_for(action: &str) -> String {
-    hotkeys().iter().filter(|h| h.action == action).map(|h| h.label).collect::<Vec<_>>().join(" / ")
+fn label(accel: &str) -> String {
+    hotkey_text::pretty(accel, cfg!(target_os = "macos"))
+}
+
+#[derive(Clone, Serialize)]
+struct HotkeyStatus {
+    action: String,
+    accel: String,
+    label: String,
+    default_label: String,
+    /// false when the keys are taken by another app or used twice.
+    ok: bool,
+}
+
+/// Registers the hotkeys from the settings, replacing the current ones.
+fn apply_hotkeys(app: &AppHandle) -> Vec<HotkeyStatus> {
+    let gs = app.global_shortcut();
+    let _ = gs.unregister_all();
+    let state = app.state::<AppState>();
+    let settings = state.settings();
+    let mut registered: Vec<(Shortcut, String)> = Vec::new();
+    let mut out = Vec::new();
+    for &action in ACTIONS {
+        let accel = hotkey_for(&settings, action);
+        let ok = accel.is_empty()
+            || match accel.parse::<Shortcut>() {
+                Ok(sc) if !registered.iter().any(|(r, _)| *r == sc) => {
+                    let done = gs.register(sc).is_ok();
+                    if done {
+                        registered.push((sc, action.to_string()));
+                    }
+                    done
+                }
+                _ => false,
+            };
+        out.push(HotkeyStatus { action: action.into(), label: label(&accel), default_label: label(default_hotkey(action)), accel, ok });
+    }
+    *state.registered.lock().unwrap() = registered;
+    for st in &out {
+        if let Some((item, title)) = state.menu_items.lock().unwrap().get(&st.action) {
+            let text = if st.label.is_empty() { title.clone() } else { format!("{title}\t{}", st.label) };
+            let _ = item.set_text(text);
+        }
+    }
+    out
 }
 
 // MARK: commands (overlay)
@@ -587,8 +624,8 @@ struct SettingsView {
     settings: Settings,
     save_dir: String,
     patterns: Vec<(String, String)>,
-    shortcuts: Vec<(String, String)>,
     platform: &'static str,
+    version: String,
 }
 
 #[tauri::command]
@@ -598,7 +635,7 @@ fn get_settings(app: AppHandle, state: tauri::State<'_, AppState>) -> SettingsVi
     SettingsView {
         save_dir: s.save_dir(&app).to_string_lossy().into_owned(),
         patterns: naming::PATTERNS.iter().map(|p| (p.to_string(), naming::base_name(p, &now))).collect(),
-        shortcuts: ["capture", "quick", "pin-clipboard", "toggle-pins", "ocr", "ocr-copy"].iter().map(|a| (a.to_string(), labels_for(a))).collect(),
+        version: app.package_info().version.to_string(),
         platform: if cfg!(target_os = "macos") { "macos" } else if cfg!(windows) { "windows" } else { "other" },
         settings: s,
     }
@@ -608,6 +645,10 @@ fn get_settings(app: AppHandle, state: tauri::State<'_, AppState>) -> SettingsVi
 fn set_settings(app: AppHandle, state: tauri::State<'_, AppState>, settings: Settings) -> Result<(), String> {
     use tauri_plugin_autostart::ManagerExt;
     let old = state.settings();
+    // Hotkeys and the update timestamp have their own commands; keep them.
+    let mut settings = settings;
+    settings.hotkeys = old.hotkeys.clone();
+    settings.last_update_check = old.last_update_check;
     if old.autostart != settings.autostart {
         let al = app.autolaunch();
         if settings.autostart { al.enable() } else { al.disable() }.map_err(|e| e.to_string())?;
@@ -623,12 +664,140 @@ async fn choose_folder(app: AppHandle) -> Option<String> {
     app.dialog().file().set_directory(start).blocking_pick_folder().and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned())
 }
 
+// MARK: commands (hotkeys, update, links)
+
+#[tauri::command]
+fn get_hotkeys(app: AppHandle) -> Vec<HotkeyStatus> {
+    apply_hotkeys(&app)
+}
+
+#[tauri::command]
+fn set_hotkey(app: AppHandle, state: tauri::State<'_, AppState>, action: String, accel: String) -> Result<Vec<HotkeyStatus>, String> {
+    if !ACTIONS.contains(&action.as_str()) {
+        return Err("unknown action".into());
+    }
+    let accel = accel.trim().to_string();
+    if !accel.is_empty() && accel.parse::<Shortcut>().is_err() {
+        return Err(format!("{}: {accel}", t("Tổ hợp phím không hợp lệ", "Invalid key combination")));
+    }
+    {
+        let mut s = state.settings.lock().unwrap();
+        s.hotkeys.insert(action, accel);
+        settings::save(&app, &s)?;
+    }
+    Ok(apply_hotkeys(&app))
+}
+
+#[tauri::command]
+fn reset_hotkeys(app: AppHandle, state: tauri::State<'_, AppState>) -> Result<Vec<HotkeyStatus>, String> {
+    {
+        let mut s = state.settings.lock().unwrap();
+        s.hotkeys.clear();
+        settings::save(&app, &s)?;
+    }
+    Ok(apply_hotkeys(&app))
+}
+
+/// Lets the settings window catch keys that are registered as hotkeys while one is being edited.
+#[tauri::command]
+fn pause_hotkeys(app: AppHandle, paused: bool) -> Option<Vec<HotkeyStatus>> {
+    if paused {
+        let _ = app.global_shortcut().unregister_all();
+        app.state::<AppState>().registered.lock().unwrap().clear();
+        None
+    } else {
+        Some(apply_hotkeys(&app))
+    }
+}
+
+const RELEASES_API: &str = "https://api.github.com/repos/nhcntcom-rgb/viewshot/releases/latest";
+const RELEASES_PAGE: &str = "https://github.com/nhcntcom-rgb/viewshot/releases/latest";
+
+#[derive(Serialize)]
+struct UpdateInfo {
+    current: String,
+    latest: Option<String>,
+    newer: bool,
+    url: String,
+    notes: String,
+    published: String,
+}
+
+/// Asks GitHub for the latest release; only the version number is read, nothing is sent.
+fn fetch_update(current: &str) -> Result<UpdateInfo, String> {
+    let resp = ureq::get(RELEASES_API)
+        .set("User-Agent", &format!("viewshot/{current}"))
+        .set("Accept", "application/vnd.github+json")
+        .timeout(std::time::Duration::from_secs(10))
+        .call();
+    let body = match resp {
+        Ok(r) => r.into_string().map_err(|e| e.to_string())?,
+        Err(ureq::Error::Status(404, _)) => {
+            return Ok(UpdateInfo { current: current.into(), latest: None, newer: false, url: RELEASES_PAGE.into(), notes: String::new(), published: String::new() })
+        }
+        Err(e) => return Err(e.to_string()),
+    };
+    let v: serde_json::Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+    let tag = v["tag_name"].as_str().unwrap_or("").to_string();
+    Ok(UpdateInfo {
+        current: current.into(),
+        newer: !tag.is_empty() && version::is_newer(&tag, current),
+        latest: if tag.is_empty() { None } else { Some(tag.trim_start_matches('v').to_string()) },
+        url: v["html_url"].as_str().unwrap_or(RELEASES_PAGE).to_string(),
+        notes: v["body"].as_str().unwrap_or("").chars().take(2000).collect(),
+        published: v["published_at"].as_str().unwrap_or("").chars().take(10).collect(),
+    })
+}
+
+#[tauri::command]
+async fn check_update(app: AppHandle) -> Result<UpdateInfo, String> {
+    let current = app.package_info().version.to_string();
+    tauri::async_runtime::spawn_blocking(move || fetch_update(&current)).await.map_err(|e| e.to_string())?
+}
+
+/// Once a day, when allowed in Settings: a notice if there is a newer version.
+fn auto_update_check(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(20));
+        let state = app.state::<AppState>();
+        let now = chrono::Local::now().timestamp();
+        let s = state.settings();
+        if !s.check_updates || now - s.last_update_check < 86_400 {
+            return;
+        }
+        let current = app.package_info().version.to_string();
+        if let Ok(info) = fetch_update(&current) {
+            {
+                let mut st = state.settings.lock().unwrap();
+                st.last_update_check = now;
+                let _ = settings::save(&app, &st);
+            }
+            if info.newer {
+                let v = info.latest.unwrap_or_default();
+                toast(&app, &format!("{} {v}. {}", t("Đã có viewshot", "viewshot"), t("Mở Cài đặt > Cập nhật để tải.", "is available: Settings > Update.")));
+            }
+        }
+    });
+}
+
+/// Opens a link from the About and Update tabs in the default browser or app.
+#[tauri::command]
+fn open_link(app: AppHandle, url: String) -> Result<(), String> {
+    let allowed = ["https://", "mailto:", "tel:"];
+    if !allowed.iter().any(|p| url.starts_with(p)) {
+        return Err("link not allowed".into());
+    }
+    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
 // MARK: app
 
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| open_settings(app)))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .manage(AppState::default())
         // Serves the frozen screen as raw RGBA, and pinned images as PNG.
@@ -660,17 +829,29 @@ pub fn run() {
             create_overlay(&handle)?;
 
             let item = |id: &str, label: String| MenuItem::with_id(app, id, label, true, None::<&str>);
-            let with_keys = |title: &str, action: &str| format!("{title}\t{}", labels_for(action));
+            let keyed: Vec<(&str, &str)> = vec![
+                ("capture", t("Chụp màn hình", "Capture")),
+                ("quick", t("Chụp nhanh vào tệp", "Quick capture to file")),
+                ("ocr", t("Chụp và đọc chữ", "Capture and read text")),
+                ("ocr-copy", t("Chụp và sao chép chữ", "Capture and copy text")),
+                ("pin-clipboard", t("Ghim ảnh/chữ đã sao chép", "Pin copied image or text")),
+                ("toggle-pins", t("Ẩn / hiện mọi ghim", "Hide / show all pins")),
+            ];
+            let mut items = HashMap::new();
+            for (id, title) in &keyed {
+                items.insert(id.to_string(), (item(id, title.to_string())?, title.to_string()));
+            }
+            let get = |id: &str| items[id].0.clone();
             let menu = Menu::with_items(
                 app,
                 &[
-                    &item("capture", with_keys(t("Chụp màn hình", "Capture"), "capture"))?,
-                    &item("quick", with_keys(t("Chụp nhanh vào tệp", "Quick capture to file"), "quick"))?,
-                    &item("ocr", with_keys(t("Chụp và đọc chữ", "Capture and read text"), "ocr"))?,
-                    &item("ocr-copy", with_keys(t("Chụp và sao chép chữ", "Capture and copy text"), "ocr-copy"))?,
+                    &get("capture"),
+                    &get("quick"),
+                    &get("ocr"),
+                    &get("ocr-copy"),
                     &PredefinedMenuItem::separator(app)?,
-                    &item("pin-clipboard", with_keys(t("Ghim ảnh/chữ đã sao chép", "Pin copied image or text"), "pin-clipboard"))?,
-                    &item("toggle-pins", with_keys(t("Ẩn / hiện mọi ghim", "Hide / show all pins"), "toggle-pins"))?,
+                    &get("pin-clipboard"),
+                    &get("toggle-pins"),
                     &item("close-pins", t("Đóng mọi ghim", "Close all pins").into())?,
                     &PredefinedMenuItem::separator(app)?,
                     &item("settings", t("Cài đặt…", "Settings…").into())?,
@@ -686,19 +867,22 @@ pub fn run() {
                 tray = tray.icon(icon.clone());
             }
             tray.build(app)?;
+            *app.state::<AppState>().menu_items.lock().unwrap() = items;
 
             app.handle().plugin(
                 tauri_plugin_global_shortcut::Builder::new()
                     .with_handler(|app, shortcut, event| {
                         if event.state() == ShortcutState::Pressed {
-                            if let Some(h) = hotkeys().iter().find(|h| &h.shortcut == shortcut) {
-                                dispatch(app, h.action);
+                            let action = app.state::<AppState>().registered.lock().unwrap().iter().find(|(s, _)| s == shortcut).map(|(_, a)| a.clone());
+                            if let Some(action) = action {
+                                dispatch(app, &action);
                             }
                         }
                     })
                     .build(),
             )?;
-            let failed: Vec<&str> = hotkeys().iter().filter(|h| app.global_shortcut().register(h.shortcut).is_err()).map(|h| h.label).collect();
+            let failed: Vec<String> = apply_hotkeys(&handle).into_iter().filter(|h| !h.ok).map(|h| h.label).collect();
+            auto_update_check(&handle);
             if !failed.is_empty() {
                 toast(&handle, &format!("{}{}", t("Phím tắt đã bị app khác dùng: ", "Hotkeys taken by another app: "), failed.join(", ")));
             }
@@ -717,7 +901,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             overlay_ready, overlay_close, overlay_hide, copy_image, save_image, pin_image, ocr_image, ocr_copy, copy_text, show_toast, run_action,
-            pin_info, pin_copy, pin_save, pin_ocr, get_text, get_settings, set_settings, choose_folder
+            pin_info, pin_copy, pin_save, pin_ocr, get_text, get_settings, set_settings, choose_folder,
+            get_hotkeys, set_hotkey, reset_hotkeys, pause_hotkeys, check_update, open_link
         ])
         .build(tauri::generate_context!())
         .expect("error while building viewshot");

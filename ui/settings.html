@@ -3,75 +3,168 @@
 <head>
 <meta charset="utf-8">
 <style>
-  :root { color-scheme: light dark; --line: #8883; }
-  body { margin: 0; padding: 18px 22px 24px; font: 14px system-ui, sans-serif; }
-  h1 { font-size: 20px; margin: 0 0 4px; display: flex; align-items: center; gap: 10px; }
-  h1 img { width: 28px; height: 28px; }
-  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; opacity: .6; margin: 22px 0 6px; }
-  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+  :root { color-scheme: light dark; --line: #8883; --accent: #1677e5; --panel: #8881; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font: 14px system-ui, "Segoe UI", sans-serif; }
+  body { display: flex; flex-direction: column; padding: 12px 16px 14px; }
+  .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); }
+  .tabs button { font: inherit; padding: 7px 14px; border: 1px solid transparent; border-bottom: 0; border-radius: 6px 6px 0 0; background: none; color: inherit; cursor: pointer; margin-bottom: -1px; }
+  .tabs button:hover { background: var(--panel); }
+  .tabs button.on { border-color: var(--line); background: Canvas; color: var(--accent); font-weight: 600; }
+  .page { display: none; flex: 1; overflow: auto; padding: 14px 4px 4px; }
+  .page.on { display: block; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); min-height: 42px; }
   .row > span:first-child { flex: 1; }
-  .path { opacity: .7; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
-  select, button { font: inherit; padding: 4px 8px; border-radius: 6px; }
-  kbd { font: 12px ui-monospace, Menlo, Consolas, monospace; padding: 2px 6px; border: 1px solid var(--line); border-radius: 4px; }
-  .muted { opacity: .65; font-size: 12px; line-height: 1.5; margin-top: 8px; }
-  #saved { color: #34c759; font-size: 12px; height: 16px; margin-top: 10px; }
+  .path { opacity: .7; max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+  select, button.btn { font: inherit; padding: 5px 12px; border-radius: 6px; border: 1px solid var(--line); background: Canvas; color: inherit; cursor: pointer; }
+  button.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .muted { opacity: .65; font-size: 12px; line-height: 1.5; margin-top: 10px; }
+  #saved { position: fixed; right: 18px; bottom: 10px; color: #34c759; font-size: 12px; }
+  /* hotkeys */
+  .hk { display: grid; grid-template-columns: 1fr 200px 26px 26px; align-items: center; gap: 8px; padding: 6px 0; }
+  .key { height: 34px; border: 1px solid var(--line); border-radius: 6px; display: grid; place-items: center; cursor: pointer; background: Canvas; font: 13px ui-monospace, Consolas, Menlo, monospace; user-select: none; }
+  .key.edit { border-color: var(--accent); box-shadow: 0 0 0 2px #1677e533; color: var(--accent); }
+  .key:focus { outline: none; }
+  .ic { width: 24px; height: 24px; border-radius: 50%; border: 0; display: grid; place-items: center; font-size: 13px; color: #fff; padding: 0; }
+  .ic.clear { background: #555; cursor: pointer; }
+  .ic.ok { background: #2fb344; }
+  .ic.bad { background: #e5484d; }
+  .bar { display: flex; justify-content: space-between; margin-top: 14px; }
+  #hkmsg { min-height: 18px; color: #e5484d; font-size: 12px; margin-top: 6px; }
+  /* about */
+  .about-head { display: flex; gap: 14px; align-items: center; margin-bottom: 10px; }
+  .about-head img { width: 64px; height: 64px; }
+  .about-head h1 { margin: 0; font-size: 22px; }
+  .info { display: grid; grid-template-columns: 120px 1fr; gap: 6px 10px; margin-top: 10px; line-height: 1.45; }
+  .info b { font-weight: 500; opacity: .7; }
+  a { color: var(--accent); text-decoration: none; cursor: pointer; }
+  a:hover { text-decoration: underline; }
+  .contact { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+  #upd { margin-top: 12px; padding: 12px; border-radius: 8px; background: var(--panel); display: none; white-space: pre-wrap; line-height: 1.45; }
 </style>
 </head>
 <body>
-<h1><img src="icon.png" alt="">viewshot</h1>
-<div class="muted" id="sub"></div>
+<div class="tabs" id="tabs"></div>
 
-<h2 data-t="Chụp|Capture"></h2>
-<div class="row"><span data-t="Thư mục lưu mặc định|Default save folder"></span><span class="path" id="folder"></span><button id="choose" data-t="Chọn…|Choose…"></button></div>
-<div class="row"><span data-t="Tên tệp|File name"></span><select id="name_pattern"></select></div>
-<div class="row"><span data-t="Định dạng|Format"></span><select id="jpeg"><option value="false">PNG</option><option value="true">JPEG</option></select></div>
-<div class="row"><span data-t="Cũng lưu mỗi ảnh đã chép/ghim thành tệp|Also save each copied or pinned capture as a file"></span><input type="checkbox" id="auto_save"></div>
-<div class="row"><span data-t="Hiện kính lúp khi chọn vùng|Show the magnifier while choosing"></span><input type="checkbox" id="magnifier"></div>
+<section class="page" id="p-general">
+  <div class="row"><span data-t="Mở cùng hệ điều hành|Open at login"></span><input type="checkbox" id="autostart"></div>
+  <div class="row"><span data-t="Tự kiểm tra bản mới mỗi ngày một lần|Check for a new version once a day"></span><input type="checkbox" id="check_updates"></div>
+  <div class="muted" id="intro"></div>
+</section>
 
-<h2 data-t="Đọc chữ (OCR)|Text recognition"></h2>
-<div class="row"><span data-t="Ngôn ngữ|Language"></span><select id="ocr_language"></select></div>
-<div class="muted" id="ocrnote"></div>
+<section class="page" id="p-capture">
+  <div class="row"><span data-t="Thư mục lưu mặc định|Default save folder"></span><span class="path" id="folder"></span><button class="btn" id="choose" data-t="Chọn…|Choose…"></button></div>
+  <div class="row"><span data-t="Tên tệp|File name"></span><select id="name_pattern"></select></div>
+  <div class="row"><span data-t="Định dạng|Format"></span><select id="jpeg"><option value="false">PNG</option><option value="true">JPEG</option></select></div>
+  <div class="row"><span data-t="Cũng lưu mỗi ảnh đã chép/ghim thành tệp|Also save each copied or pinned capture as a file"></span><input type="checkbox" id="auto_save"></div>
+  <div class="row"><span data-t="Hiện kính lúp khi chọn vùng|Show the magnifier while choosing"></span><input type="checkbox" id="magnifier"></div>
+  <div class="muted" id="inkeys"></div>
+</section>
 
-<h2 data-t="Chung|General"></h2>
-<div class="row"><span data-t="Mở cùng hệ điều hành|Open at login"></span><input type="checkbox" id="autostart"></div>
+<section class="page" id="p-hotkeys">
+  <div id="hklist"></div>
+  <div id="hkmsg"></div>
+  <div class="muted" id="hkhint"></div>
+  <div class="bar"><span></span><button class="btn" id="hkreset" data-t="Khôi phục mặc định|Reset"></button></div>
+</section>
 
-<h2 data-t="Phím tắt|Shortcuts"></h2>
-<div id="keys"></div>
-<div class="muted" id="inkeys"></div>
+<section class="page" id="p-update">
+  <div class="row"><span data-t="Phiên bản đang dùng|Installed version"></span><b id="cur"></b></div>
+  <div class="row"><span data-t="Tự kiểm tra bản mới mỗi ngày một lần|Check for a new version once a day"></span><input type="checkbox" id="check_updates2"></div>
+  <div class="bar"><button class="btn primary" id="checknow" data-t="Kiểm tra cập nhật|Check for updates"></button><button class="btn" id="dl" hidden data-t="Tải bản mới|Download"></button></div>
+  <div id="upd"></div>
+  <div class="muted" data-t="Chỉ hỏi GitHub số phiên bản mới nhất, không gửi dữ liệu nào đi.|Only the latest version number is read from GitHub; nothing is sent."></div>
+</section>
+
+<section class="page" id="p-ocr">
+  <div class="row"><span data-t="Ngôn ngữ nhận dạng|Recognition language"></span><select id="ocr_language"></select></div>
+  <div class="muted" id="ocrnote"></div>
+</section>
+
+<section class="page" id="p-about">
+  <div class="about-head"><img src="icon.png" alt=""><div><h1>viewshot</h1><div id="ver" class="muted" style="margin:2px 0 0"></div></div></div>
+  <div id="aboutdesc"></div>
+  <div class="info">
+    <b data-t="Phát triển bởi|Developed by"></b><span data-t="Công ty TNHH NTCOM (NTCOM Co., Ltd.)|NTCOM Co., Ltd. (Công ty TNHH NTCOM)"></span>
+    <b data-t="Địa chỉ|Address"></b><span data-t="Số 2 Hoàng Ngọc Phách, Phường Láng, Tp. Hà Nội, Việt Nam|No. 2 Hoang Ngoc Phach, Lang Ward, Hanoi, Vietnam"></span>
+    <b data-t="Mã số thuế|Tax code"></b><span>0107407687</span>
+    <b>Hotline / Zalo</b><span><a data-url="tel:+84986397886">0986.397.886</a></span>
+    <b data-t="Điện thoại|Phone"></b><span><a data-url="tel:+842466755558">024 667 55558</a></span>
+    <b>Email</b><span><a data-url="mailto:info@ntcomvn.com">info@ntcomvn.com</a></span>
+    <b>Website</b><span><a data-url="https://ntcomvn.com">ntcomvn.com</a></span>
+    <b data-t="Mã nguồn|Source code"></b><span><a data-url="https://github.com/nhcntcom-rgb/viewshot">github.com/nhcntcom-rgb/viewshot</a> (MIT)</span>
+  </div>
+  <div class="contact">
+    <button class="btn primary" data-url="https://t.me/cuongntcom">Telegram</button>
+    <button class="btn primary" data-url="https://zalo.me/0986397886">Zalo</button>
+    <button class="btn" data-url="https://ntcomvn.com">Website</button>
+    <button class="btn" data-url="https://github.com/nhcntcom-rgb/viewshot/issues" data-t="Báo lỗi / góp ý|Report a problem"></button>
+  </div>
+  <div class="muted" data-t="Bộ tính năng lấy cảm hứng từ sniplite (MIT), viết mới hoàn toàn (clean-room). © 2026 NTCOM Co., Ltd.|Feature set inspired by sniplite (MIT), written from scratch (clean-room). © 2026 NTCOM Co., Ltd."></div>
+</section>
+
 <div id="saved"></div>
 
 <script src="common.js"></script>
 <script>
-document.querySelectorAll('[data-t]').forEach((el) => { const [vi, en] = el.dataset.t.split('|'); el.textContent = T(vi, en); });
-document.getElementById('sub').textContent = T('Chụp, vẽ, ghim và đọc chữ trên màn hình. Mã nguồn mở, không quảng cáo, không thu thập dữ liệu.',
-  'Capture, annotate, pin and read text from the screen. Open source, no ads, no data collected.');
-const NAMES = { capture: T('Chụp', 'Capture'), quick: T('Chụp nhanh vào tệp', 'Quick capture to file'), 'pin-clipboard': T('Ghim ảnh/chữ đã sao chép', 'Pin copied image or text'),
-  'toggle-pins': T('Ẩn / hiện mọi ghim', 'Hide / show all pins'), ocr: T('Chụp và đọc chữ', 'Capture and read text'), 'ocr-copy': T('Chụp và sao chép chữ', 'Capture and copy text') };
-const LANGS = [['auto', T('Tự động', 'Automatic')], ['vi', 'Tiếng Việt'], ['en-US', 'English'], ['zh-Hans', '简体中文'], ['ja', '日本語'], ['ko', '한국어']];
-let S;
 const $ = (id) => document.getElementById(id);
+document.querySelectorAll('[data-t]').forEach((el) => { const [vi, en] = el.dataset.t.split('|'); el.textContent = T(vi, en); });
+document.querySelectorAll('[data-url]').forEach((el) => el.addEventListener('click', () => invoke('open_link', { url: el.dataset.url })));
+
+// Tabs
+const TABS = [['general', T('Chung', 'General')], ['capture', T('Chụp', 'Capture')], ['hotkeys', T('Phím tắt', 'Hotkeys')],
+  ['update', T('Cập nhật', 'Update')], ['ocr', 'OCR'], ['about', T('Giới thiệu', 'About')]];
+function show(id) {
+  document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.id === id));
+  document.querySelectorAll('.page').forEach((p) => p.classList.toggle('on', p.id === 'p-' + id));
+  if (id !== 'hotkeys') stopEdit(false);
+}
+TABS.forEach(([id, name]) => {
+  const b = document.createElement('button');
+  b.textContent = name; b.dataset.id = id; b.onclick = () => show(id);
+  $('tabs').appendChild(b);
+});
+show(location.hash.slice(1) || 'general');
+
+const NAMES = { capture: T('Chụp', 'Capture'), quick: T('Chụp nhanh vào tệp', 'Quick capture'), 'pin-clipboard': T('Ghim ảnh/chữ đã chép', 'Pin'),
+  'toggle-pins': T('Ẩn / hiện mọi ghim', 'Hide/show pins'), ocr: T('Đọc chữ', 'Read text'), 'ocr-copy': T('Chụp và chép chữ', 'Copy text') };
+const LANGS = [['auto', T('Tự động', 'Automatic')], ['vi', 'Tiếng Việt'], ['en-US', 'English'], ['zh-Hans', '简体中文'], ['ja', '日本語'], ['ko', '한국어']];
+let S, V;
+
+function flash(msg) { $('saved').textContent = msg; setTimeout(() => ($('saved').textContent = ''), 1500); }
 
 async function load() {
-  const v = await invoke('get_settings');
-  S = v.settings;
-  $('folder').textContent = v.save_dir;
-  $('folder').title = v.save_dir;
-  $('name_pattern').innerHTML = v.patterns.map(([p, ex]) => `<option value="${p}">${ex}</option>`).join('');
+  V = await invoke('get_settings');
+  S = V.settings;
+  $('folder').textContent = V.save_dir; $('folder').title = V.save_dir;
+  $('name_pattern').innerHTML = V.patterns.map(([p, ex]) => `<option value="${p}">${ex}</option>`).join('');
   $('name_pattern').value = S.name_pattern;
   $('jpeg').value = String(S.jpeg);
   $('auto_save').checked = S.auto_save;
   $('magnifier').checked = S.magnifier;
   $('autostart').checked = S.autostart;
+  $('check_updates').checked = $('check_updates2').checked = S.check_updates;
   $('ocr_language').innerHTML = LANGS.map(([v, n]) => `<option value="${v}">${n}</option>`).join('');
   $('ocr_language').value = LANGS.some(([l]) => l === S.ocr_language) ? S.ocr_language : 'auto';
-  $('ocrnote').textContent = v.platform === 'windows'
-    ? T('Dùng bộ đọc chữ có sẵn của Windows, chạy hoàn toàn trên máy. Ngôn ngữ cần được cài trong Settings > Time & language > Language.',
+  $('cur').textContent = V.version;
+  $('ver').textContent = T('Phiên bản ', 'Version ') + V.version;
+  $('intro').textContent = T('viewshot chụp, vẽ, ghim và đọc chữ trên màn hình. Mã nguồn mở, không quảng cáo, không thu thập dữ liệu.',
+    'viewshot captures, annotates, pins and reads text from the screen. Open source, no ads, no data collected.');
+  $('aboutdesc').textContent = T('Công cụ chụp màn hình gọn nhẹ cho Windows và macOS: chụp vùng hoặc cửa sổ, vẽ ghi chú, ghim ảnh nổi trên màn hình, đọc chữ ngay trên máy.',
+    'A small screenshot tool for Windows and macOS: capture an area or a window, annotate, pin on top, read the text on device.');
+  $('ocrnote').textContent = V.platform === 'windows'
+    ? T('Dùng bộ đọc chữ có sẵn của Windows, chạy hoàn toàn trên máy. Muốn đọc tiếng Việt, cài thêm ngôn ngữ Tiếng Việt trong Settings > Time & language > Language.',
         'Uses the OCR built into Windows, entirely on this PC. A language must be installed in Settings > Time & language > Language.')
     : T('Dùng Apple Vision, chạy hoàn toàn trên máy, không gửi dữ liệu đi đâu.', 'Uses Apple Vision, entirely on this Mac; nothing is uploaded.');
-  $('keys').innerHTML = v.shortcuts.map(([a, k]) => `<div class="row"><span>${NAMES[a] || a}</span><span>${k.split(' / ').map((x) => `<kbd>${x}</kbd>`).join(' ')}</span></div>`).join('');
   $('inkeys').textContent = T(
-    `Trong lúc chụp: Enter chép · ${MOD}S lưu · ${MOD}T hoặc chuột giữa ghim · ${MOD}O đọc chữ · ${MOD}Shift+C chép chữ · ${MOD}Z hoàn tác · mũi tên/WASD dịch 1 px (Shift 10 px) · cuộn chuột chọn cửa sổ lớn/nhỏ hơn · C chép mã màu · [ ] cỡ nét · chuột phải bỏ vùng chọn · Esc huỷ. Trên ghim: cuộn để phóng to, nhấp đúp hoặc Esc để đóng, chuột phải để xem thêm.`,
-    `While capturing: Enter copy · ${MOD}S save · ${MOD}T or middle click pin · ${MOD}O read text · ${MOD}Shift+C copy text · ${MOD}Z undo · arrows/WASD move 1 px (Shift 10 px) · wheel picks a bigger/smaller window · C copy colour · [ ] line width · right click drops the area · Esc cancel. On a pin: wheel zooms, double-click or Esc closes, right click for more.`);
+    `Trong lúc chụp: Enter chép · ${MOD}S lưu · ${MOD}T hoặc chuột giữa ghim · ${MOD}O đọc chữ · ${MOD}Shift+C chép chữ · ${MOD}Z hoàn tác · mũi tên/WASD dịch 1 px (Shift 10 px) · cuộn chuột chọn cửa sổ lớn/nhỏ hơn · C chép mã màu · [ ] cỡ nét · chuột phải bỏ vùng chọn · Esc huỷ. Trên ghim: cuộn để phóng to, nhấp đúp hoặc Esc để đóng.`,
+    `While capturing: Enter copy · ${MOD}S save · ${MOD}T or middle click pin · ${MOD}O read text · ${MOD}Shift+C copy text · ${MOD}Z undo · arrows/WASD move 1 px (Shift 10 px) · wheel picks a bigger/smaller window · C copy colour · [ ] line width · right click drops the area · Esc cancel. On a pin: wheel zooms, double-click or Esc closes.`);
+  $('hkhint').textContent = T(
+    `Bấm vào ô rồi nhấn phím mới (ví dụ PrtSc, F1, ${IS_MAC ? '⌥⌘1' : 'Ctrl+Alt+1'}). Backspace để bỏ phím, Esc để thôi. Phím chữ hoặc số cần kèm Ctrl, Alt, Shift hoặc ${IS_MAC ? '⌘' : 'Win'}.` +
+      (V.platform === 'windows' ? ' Dùng PrtSc: tắt "Use the Print screen key to open screen capture" trong Settings > Accessibility > Keyboard của Windows nếu ô báo đỏ.' : ''),
+    `Click a field, then press the new keys (e.g. PrtSc, F1, ${IS_MAC ? '⌥⌘1' : 'Ctrl+Alt+1'}). Backspace clears it, Esc cancels. Letters and digits need Ctrl, Alt, Shift or ${IS_MAC ? '⌘' : 'Win'}.` +
+      (V.platform === 'windows' ? ' For PrtSc, turn off "Use the Print screen key to open screen capture" in Windows Settings > Accessibility > Keyboard if the field shows red.' : ''));
+  renderHotkeys(await invoke('get_hotkeys'));
 }
 
 async function commit() {
@@ -81,20 +174,122 @@ async function commit() {
   S.magnifier = $('magnifier').checked;
   S.autostart = $('autostart').checked;
   S.ocr_language = $('ocr_language').value;
-  try {
-    await invoke('set_settings', { settings: S });
-    $('saved').textContent = T('Đã lưu cài đặt', 'Settings saved');
-  } catch (e) {
-    $('saved').textContent = String(e);
-  }
-  setTimeout(() => ($('saved').textContent = ''), 1500);
+  try { await invoke('set_settings', { settings: S }); flash(T('Đã lưu cài đặt', 'Settings saved')); }
+  catch (e) { flash(String(e)); }
 }
-
-document.querySelectorAll('select, input').forEach((el) => el.addEventListener('change', commit));
+['name_pattern', 'jpeg', 'auto_save', 'magnifier', 'autostart', 'ocr_language'].forEach((id) => $(id).addEventListener('change', commit));
+['check_updates', 'check_updates2'].forEach((id) => $(id).addEventListener('change', (e) => {
+  S.check_updates = e.target.checked;
+  $('check_updates').checked = $('check_updates2').checked = S.check_updates;
+  commit();
+}));
 $('choose').onclick = async () => {
   const dir = await invoke('choose_folder');
   if (dir) { S.save_folder = dir; $('folder').textContent = dir; await commit(); }
 };
+
+// Hotkeys: click a field, press the keys.
+let editing = null;
+function renderHotkeys(list) {
+  const box = $('hklist');
+  box.innerHTML = '';
+  list.forEach((h) => {
+    const row = document.createElement('div');
+    row.className = 'hk';
+    const name = document.createElement('span'); name.textContent = NAMES[h.action] || h.action;
+    const key = document.createElement('div'); key.className = 'key'; key.tabIndex = 0;
+    key.textContent = h.label || T('(không dùng)', '(none)');
+    key.title = T('Mặc định: ', 'Default: ') + h.default_label;
+    key.dataset.action = h.action;
+    key.onclick = () => startEdit(key);
+    const clear = document.createElement('button'); clear.className = 'ic clear'; clear.textContent = '✕'; clear.title = T('Bỏ phím này', 'Clear');
+    clear.onclick = () => save(h.action, '');
+    const st = document.createElement('span');
+    if (h.accel) { st.className = 'ic ' + (h.ok ? 'ok' : 'bad'); st.textContent = h.ok ? '✓' : '!'; st.title = h.ok ? T('Đang hoạt động', 'Active') : T('Phím đã bị ứng dụng khác dùng hoặc bị trùng', 'Taken by another app or used twice'); }
+    row.append(name, key, clear, st);
+    box.appendChild(row);
+  });
+}
+
+async function startEdit(key) {
+  if (editing === key) return;
+  stopEdit(false);
+  editing = key;
+  key.classList.add('edit');
+  key.textContent = T('Nhấn phím…', 'Press keys…');
+  key.focus();
+  $('hkmsg').textContent = '';
+  await invoke('pause_hotkeys', { paused: true });
+}
+
+async function stopEdit(saved) {
+  if (!editing) return;
+  editing.classList.remove('edit');
+  editing = null;
+  if (!saved) renderHotkeys(await invoke('pause_hotkeys', { paused: false }));
+}
+
+async function save(action, accel) {
+  try { renderHotkeys(await invoke('set_hotkey', { action, accel })); $('hkmsg').textContent = ''; }
+  catch (e) { $('hkmsg').textContent = String(e); renderHotkeys(await invoke('get_hotkeys')); }
+}
+
+const MODS = ['Control', 'Shift', 'Alt', 'Meta', 'OS', 'AltGraph'];
+function comboOf(e) {
+  const parts = [];
+  if (e.ctrlKey) parts.push('Control');
+  if (e.altKey) parts.push('Alt');
+  if (e.shiftKey) parts.push('Shift');
+  if (e.metaKey) parts.push('Super');
+  return parts;
+}
+const PRETTY = { Control: IS_MAC ? '⌃' : 'Ctrl', Alt: IS_MAC ? '⌥' : 'Alt', Shift: IS_MAC ? '⇧' : 'Shift', Super: IS_MAC ? '⌘' : 'Win' };
+
+function onKey(e) {
+  if (!editing) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const mods = comboOf(e);
+  if (MODS.includes(e.key)) { editing.textContent = mods.map((m) => PRETTY[m]).join(IS_MAC ? '' : '+') + (IS_MAC ? '' : '+') + '…'; return; }
+  if (!mods.length && e.code === 'Escape') return stopEdit(false);
+  const action = editing.dataset.action;
+  if (!mods.length && (e.code === 'Backspace' || e.code === 'Delete')) { editing.classList.remove('edit'); editing = null; return save(action, ''); }
+  const plain = /^(Key[A-Z]|Digit\d|Space|Enter|Tab|Minus|Equal|Comma|Period|Slash|Semicolon|Quote|Backquote|BracketLeft|BracketRight|Backslash)$/.test(e.code);
+  if (!mods.length && plain) { $('hkmsg').textContent = T('Phím chữ/số cần kèm Ctrl, Alt, Shift hoặc Win.', 'Letters and digits need a modifier.'); return; }
+  if (mods.length === 1 && mods[0] === 'Shift' && plain) { $('hkmsg').textContent = T('Shift + chữ sẽ chặn việc gõ chữ hoa; thêm Ctrl hoặc Alt.', 'Shift + letter would block typing; add Ctrl or Alt.'); return; }
+  const accel = [...mods, e.code].join('+');
+  editing.classList.remove('edit');
+  editing = null;
+  save(action, accel);
+}
+document.addEventListener('keydown', (e) => { if (e.code !== 'PrintScreen') onKey(e); }, true);
+// Windows sends no keydown for PrtSc to web pages, only keyup.
+document.addEventListener('keyup', (e) => { if (e.code === 'PrintScreen') onKey(e); }, true);
+document.addEventListener('mousedown', (e) => { if (editing && !e.target.classList.contains('key')) stopEdit(false); });
+addEventListener('blur', () => stopEdit(false));
+$('hkreset').onclick = async () => { stopEdit(true); renderHotkeys(await invoke('reset_hotkeys')); flash(T('Đã khôi phục phím mặc định', 'Hotkeys reset')); };
+
+// Update
+let dlUrl = '';
+$('checknow').onclick = async () => {
+  const box = $('upd');
+  box.style.display = 'block';
+  box.textContent = T('Đang kiểm tra…', 'Checking…');
+  $('dl').hidden = true;
+  try {
+    const u = await invoke('check_update');
+    dlUrl = u.url;
+    if (!u.latest) box.textContent = T('Chưa có bản phát hành nào trên GitHub.', 'No release on GitHub yet.');
+    else if (u.newer) {
+      box.textContent = T(`Có bản mới ${u.latest}`, `New version ${u.latest}`) + (u.published ? ` (${u.published})` : '') + (u.notes ? '\n\n' + u.notes : '');
+      $('dl').hidden = false;
+    } else box.textContent = T(`Bạn đang dùng bản mới nhất (${u.current}).`, `You have the latest version (${u.current}).`);
+  } catch (e) {
+    box.textContent = T('Không kiểm tra được: ', 'Check failed: ') + e;
+  }
+};
+$('dl').onclick = () => dlUrl && invoke('open_link', { url: dlUrl });
+
 load();
 </script>
 </body>
