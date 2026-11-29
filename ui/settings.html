@@ -1,0 +1,101 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root { color-scheme: light dark; --line: #8883; }
+  body { margin: 0; padding: 18px 22px 24px; font: 14px system-ui, sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 4px; display: flex; align-items: center; gap: 10px; }
+  h1 img { width: 28px; height: 28px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; opacity: .6; margin: 22px 0 6px; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+  .row > span:first-child { flex: 1; }
+  .path { opacity: .7; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+  select, button { font: inherit; padding: 4px 8px; border-radius: 6px; }
+  kbd { font: 12px ui-monospace, Menlo, Consolas, monospace; padding: 2px 6px; border: 1px solid var(--line); border-radius: 4px; }
+  .muted { opacity: .65; font-size: 12px; line-height: 1.5; margin-top: 8px; }
+  #saved { color: #34c759; font-size: 12px; height: 16px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<h1><img src="icon.png" alt="">viewshot</h1>
+<div class="muted" id="sub"></div>
+
+<h2 data-t="Chụp|Capture"></h2>
+<div class="row"><span data-t="Thư mục lưu mặc định|Default save folder"></span><span class="path" id="folder"></span><button id="choose" data-t="Chọn…|Choose…"></button></div>
+<div class="row"><span data-t="Tên tệp|File name"></span><select id="name_pattern"></select></div>
+<div class="row"><span data-t="Định dạng|Format"></span><select id="jpeg"><option value="false">PNG</option><option value="true">JPEG</option></select></div>
+<div class="row"><span data-t="Cũng lưu mỗi ảnh đã chép/ghim thành tệp|Also save each copied or pinned capture as a file"></span><input type="checkbox" id="auto_save"></div>
+<div class="row"><span data-t="Hiện kính lúp khi chọn vùng|Show the magnifier while choosing"></span><input type="checkbox" id="magnifier"></div>
+
+<h2 data-t="Đọc chữ (OCR)|Text recognition"></h2>
+<div class="row"><span data-t="Ngôn ngữ|Language"></span><select id="ocr_language"></select></div>
+<div class="muted" id="ocrnote"></div>
+
+<h2 data-t="Chung|General"></h2>
+<div class="row"><span data-t="Mở cùng hệ điều hành|Open at login"></span><input type="checkbox" id="autostart"></div>
+
+<h2 data-t="Phím tắt|Shortcuts"></h2>
+<div id="keys"></div>
+<div class="muted" id="inkeys"></div>
+<div id="saved"></div>
+
+<script src="common.js"></script>
+<script>
+document.querySelectorAll('[data-t]').forEach((el) => { const [vi, en] = el.dataset.t.split('|'); el.textContent = T(vi, en); });
+document.getElementById('sub').textContent = T('Chụp, vẽ, ghim và đọc chữ trên màn hình. Mã nguồn mở, không quảng cáo, không thu thập dữ liệu.',
+  'Capture, annotate, pin and read text from the screen. Open source, no ads, no data collected.');
+const NAMES = { capture: T('Chụp', 'Capture'), quick: T('Chụp nhanh vào tệp', 'Quick capture to file'), 'pin-clipboard': T('Ghim ảnh/chữ đã sao chép', 'Pin copied image or text'),
+  'toggle-pins': T('Ẩn / hiện mọi ghim', 'Hide / show all pins'), ocr: T('Chụp và đọc chữ', 'Capture and read text'), 'ocr-copy': T('Chụp và sao chép chữ', 'Capture and copy text') };
+const LANGS = [['auto', T('Tự động', 'Automatic')], ['vi', 'Tiếng Việt'], ['en-US', 'English'], ['zh-Hans', '简体中文'], ['ja', '日本語'], ['ko', '한국어']];
+let S;
+const $ = (id) => document.getElementById(id);
+
+async function load() {
+  const v = await invoke('get_settings');
+  S = v.settings;
+  $('folder').textContent = v.save_dir;
+  $('folder').title = v.save_dir;
+  $('name_pattern').innerHTML = v.patterns.map(([p, ex]) => `<option value="${p}">${ex}</option>`).join('');
+  $('name_pattern').value = S.name_pattern;
+  $('jpeg').value = String(S.jpeg);
+  $('auto_save').checked = S.auto_save;
+  $('magnifier').checked = S.magnifier;
+  $('autostart').checked = S.autostart;
+  $('ocr_language').innerHTML = LANGS.map(([v, n]) => `<option value="${v}">${n}</option>`).join('');
+  $('ocr_language').value = LANGS.some(([l]) => l === S.ocr_language) ? S.ocr_language : 'auto';
+  $('ocrnote').textContent = v.platform === 'windows'
+    ? T('Dùng bộ đọc chữ có sẵn của Windows, chạy hoàn toàn trên máy. Ngôn ngữ cần được cài trong Settings > Time & language > Language.',
+        'Uses the OCR built into Windows, entirely on this PC. A language must be installed in Settings > Time & language > Language.')
+    : T('Dùng Apple Vision, chạy hoàn toàn trên máy, không gửi dữ liệu đi đâu.', 'Uses Apple Vision, entirely on this Mac; nothing is uploaded.');
+  $('keys').innerHTML = v.shortcuts.map(([a, k]) => `<div class="row"><span>${NAMES[a] || a}</span><span>${k.split(' / ').map((x) => `<kbd>${x}</kbd>`).join(' ')}</span></div>`).join('');
+  $('inkeys').textContent = T(
+    `Trong lúc chụp: Enter chép · ${MOD}S lưu · ${MOD}T hoặc chuột giữa ghim · ${MOD}O đọc chữ · ${MOD}Shift+C chép chữ · ${MOD}Z hoàn tác · mũi tên/WASD dịch 1 px (Shift 10 px) · cuộn chuột chọn cửa sổ lớn/nhỏ hơn · C chép mã màu · [ ] cỡ nét · chuột phải bỏ vùng chọn · Esc huỷ. Trên ghim: cuộn để phóng to, nhấp đúp hoặc Esc để đóng, chuột phải để xem thêm.`,
+    `While capturing: Enter copy · ${MOD}S save · ${MOD}T or middle click pin · ${MOD}O read text · ${MOD}Shift+C copy text · ${MOD}Z undo · arrows/WASD move 1 px (Shift 10 px) · wheel picks a bigger/smaller window · C copy colour · [ ] line width · right click drops the area · Esc cancel. On a pin: wheel zooms, double-click or Esc closes, right click for more.`);
+}
+
+async function commit() {
+  S.name_pattern = $('name_pattern').value;
+  S.jpeg = $('jpeg').value === 'true';
+  S.auto_save = $('auto_save').checked;
+  S.magnifier = $('magnifier').checked;
+  S.autostart = $('autostart').checked;
+  S.ocr_language = $('ocr_language').value;
+  try {
+    await invoke('set_settings', { settings: S });
+    $('saved').textContent = T('Đã lưu cài đặt', 'Settings saved');
+  } catch (e) {
+    $('saved').textContent = String(e);
+  }
+  setTimeout(() => ($('saved').textContent = ''), 1500);
+}
+
+document.querySelectorAll('select, input').forEach((el) => el.addEventListener('change', commit));
+$('choose').onclick = async () => {
+  const dir = await invoke('choose_folder');
+  if (dir) { S.save_folder = dir; $('folder').textContent = dir; await commit(); }
+};
+load();
+</script>
+</body>
+</html>

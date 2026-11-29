@@ -2,28 +2,108 @@ name: build
 
 on:
   push:
-    branches: [main]
+    branches: [main, "feat/**", "fix/**"]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
-  macos:
-    runs-on: macos-15
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            args: --target universal-apple-darwin
+            bundle: src-tauri/target/universal-apple-darwin/release/bundle
+          - os: windows-latest
+            args: ""
+            bundle: src-tauri/target/release/bundle
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
         with:
-          fetch-depth: 0
-      - name: Toolchain
-        run: swift --version
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install Tauri CLI
+        run: npm install
+
       - name: Unit tests
-        run: swift test
-      - name: Build app bundle
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+
+      # Developer ID signing and notarization run only when the secrets are set
+      # (see docs/SIGNING.md); otherwise the app is ad-hoc signed.
+      - name: Apple signing setup
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          [[ "$GITHUB_REF" == refs/tags/v* ]] || VERSION="0.1.0-dev"
-          VERSION="$VERSION" bash scripts/build-app.sh
+          if [ -z "$APPLE_CERTIFICATE" ]; then
+            echo "No Apple secrets: building ad-hoc signed."
+            exit 0
+          fi
+          {
+            echo "APPLE_CERTIFICATE=$APPLE_CERTIFICATE"
+            echo "APPLE_CERTIFICATE_PASSWORD=$APPLE_CERTIFICATE_PASSWORD"
+            echo "APPLE_SIGNING_IDENTITY=$APPLE_SIGNING_IDENTITY"
+          } >> "$GITHUB_ENV"
+          if [ -n "$APPLE_API_KEY_P8" ]; then
+            printf '%s' "$APPLE_API_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+            {
+              echo "APPLE_API_ISSUER=$APPLE_API_ISSUER"
+              echo "APPLE_API_KEY=$APPLE_API_KEY"
+              echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/AuthKey.p8"
+            } >> "$GITHUB_ENV"
+          fi
+
+      - name: Build
+        shell: bash
+        run: npx tauri build ${{ matrix.args }}
+
+      - name: Collect installers
+        shell: bash
+        run: |
+          mkdir -p dist
+          B="${{ matrix.bundle }}"
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            cp "$B"/dmg/*.dmg dist/
+            (cd "$B/macos" && ditto -c -k --keepParent viewshot.app "$GITHUB_WORKSPACE/dist/viewshot_macos_universal.app.zip")
+            codesign -dv --verbose=2 "$B/macos/viewshot.app" 2>&1 | grep -E 'Authority|Signature|TeamIdentifier' || true
+          else
+            cp "$B"/nsis/*.exe "$B"/msi/*.msi dist/
+            cp src-tauri/target/release/viewshot.exe "dist/viewshot_portable_x64.exe"
+          fi
+          ls -la dist
+
       - uses: actions/upload-artifact@v4
         with:
-          name: viewshot-macOS
-          path: build/*.zip
+          name: viewshot-${{ runner.os }}
+          path: dist/*
+
+      # Tags make a draft release; Windows files are signed with the YubiKey
+      # afterwards (scripts/windows/sign-release.ps1), then the draft is published.
+      - name: Draft release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          files: dist/*

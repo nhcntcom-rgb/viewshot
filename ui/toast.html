@@ -1,0 +1,20 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1c1c1e; color: #fff; font: 500 13px/1.35 system-ui, sans-serif; cursor: default; }
+  body { display: flex; align-items: center; gap: 10px; padding: 0 14px; box-sizing: border-box; }
+  img { width: 22px; height: 22px; }
+</style>
+</head>
+<body><img src="icon.png" alt=""><span id="m"></span>
+<script src="common.js"></script>
+<script>
+document.getElementById('m').textContent = new URLSearchParams(location.search).get('m') || '';
+const bye = () => currentWindow().close();
+document.addEventListener('mousedown', bye);
+setTimeout(bye, 2600);
+</script>
+</body>
+</html>

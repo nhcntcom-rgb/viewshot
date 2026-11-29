@@ -1,82 +1,99 @@
+<div align="center">
+
+<img src="src-tauri/icons/128x128.png" width="96" alt="viewshot">
+
 # viewshot
 
-Công cụ chụp màn hình và ghim ảnh gọn nhẹ cho macOS, viết bằng Swift thuần (AppKit, ScreenCaptureKit, Vision).
-Đây là bản **clean-room**: viết mới hoàn toàn theo mô tả tính năng của [sniplite](https://github.com/MrTangLuyao/sniplite)
-(bản Windows), không dùng lại mã nguồn. Xem [docs/CLEANROOM.md](docs/CLEANROOM.md).
+**Chụp màn hình, vẽ, ghim và đọc chữ, cho Windows và macOS**
+<br>
+*Capture, annotate, pin and read text from the screen, on Windows and macOS*
 
-> A small, fast screenshot and pin tool for macOS, written from scratch in Swift. Clean-room reimplementation
-> of the feature set of sniplite for Windows.
+[Tải về / Download](https://github.com/nhcntcom-rgb/viewshot/releases/latest) · [Phím tắt](#phím-tắt) · [English](#english)
 
-## Tính năng (v0.1)
+</div>
 
-- **Chụp vùng**: bấm phím tắt, màn hình đứng hình, kéo chọn vùng hoặc bấm một cái để lấy cửa sổ dưới chuột;
-  cuộn chuột để chọn cửa sổ lớn hơn/nhỏ hơn. Kính lúp hiện điểm ảnh, toạ độ và mã màu (phím C để chép mã màu).
-- **Vẽ lên ảnh**: chữ nhật, tròn, mũi tên, bút, bút dạ quang, chữ, đánh số, làm mờ ô vuông (mosaic), làm nổi vùng
-  (spotlight); 6 màu, `[` `]` đổi cỡ nét, ⌘Z hoàn tác.
-- **Ghim**: ghim ảnh nổi trên mọi cửa sổ; kéo để di chuyển, cuộn để phóng to/thu nhỏ, nhấp đúp hoặc Esc để đóng,
-  chuột phải có Sao chép, Lưu, Đọc chữ, Độ trong. Ghim được cả ảnh hoặc chữ đang có trong clipboard.
-- **Đọc chữ (OCR)**: chạy hoàn toàn trên máy bằng Apple Vision, có tiếng Việt; bảng giữ cột (dán vào Excel thành ô),
-  hoặc chép dạng Markdown.
-- **Chụp nhanh**: chụp cả màn hình dưới chuột thẳng vào thư mục lưu.
-- **Lưu**: chọn thư mục mặc định, mẫu tên tệp, PNG/JPEG, tuỳ chọn tự lưu mỗi ảnh đã chép/ghim.
+## Tính năng
 
-## Phím tắt mặc định
+- **Chụp vùng**: bấm phím tắt, màn hình đứng hình; kéo chọn vùng hoặc bấm một cái để lấy cửa sổ dưới chuột, cuộn chuột để chọn cửa sổ lớn hơn/nhỏ hơn. Kính lúp hiện điểm ảnh, toạ độ, mã màu (phím C chép mã màu).
+- **Vẽ lên ảnh**: chữ nhật, tròn, mũi tên, bút, bút dạ quang, chữ, đánh số, làm mờ ô vuông, làm nổi vùng; 6 màu, `[` `]` đổi cỡ nét, hoàn tác.
+- **Ghim**: ảnh hoặc chữ nổi trên mọi cửa sổ; kéo để di chuyển, cuộn để phóng to, nhấp đúp hoặc Esc để đóng, chuột phải có Sao chép, Lưu, Đọc chữ.
+- **Đọc chữ (OCR)** chạy hoàn toàn trên máy: Windows dùng bộ OCR có sẵn của Windows, macOS dùng Apple Vision. Bảng giữ cột khi dán vào Excel, hoặc chép dạng Markdown.
+- **Chụp nhanh** cả màn hình dưới chuột thẳng vào thư mục; tuỳ chọn tự lưu mỗi ảnh đã chép/ghim; mẫu tên tệp; PNG/JPEG.
+- **Sạch**: mã nguồn mở, không quảng cáo, không thu thập dữ liệu; nằm ở khay hệ thống (Windows) hoặc thanh menu (macOS).
 
-Phím F trên bàn phím Mac cần giữ **fn**, hoặc bật "Dùng phím F1, F2... làm phím chức năng chuẩn". Mỗi lệnh có thêm tổ hợp ⌥⌘ dùng được trên mọi bàn phím.
+## Tải về
+
+Vào [Releases](https://github.com/nhcntcom-rgb/viewshot/releases/latest):
+
+| Hệ điều hành | Tệp |
+| --- | --- |
+| Windows 10/11 (x64) | `viewshot_<phiên bản>_x64-setup.exe` (cài cho người dùng hiện tại), `.msi`, hoặc `viewshot_portable_x64.exe` (không cần cài) |
+| macOS 13+ (Apple Silicon và Intel) | `viewshot_<phiên bản>_universal.dmg` |
+
+Bản Windows được ký số bằng chứng thư của **NTCOM CO., LTD**; bản macOS ký Developer ID và được Apple công chứng (notarize).
+Lần đầu chạy trên macOS: cấp quyền **Ghi màn hình & âm thanh hệ thống** cho viewshot rồi mở lại app.
+
+## Phím tắt
+
+Mỗi lệnh có hai tổ hợp: phím F như bản gốc, và một tổ hợp dùng được trên bàn phím mà phím F cần giữ fn.
 
 | Phím | Việc |
 | --- | --- |
-| F1 / ⌥⌘1 | Chụp |
-| ⇧F1 / ⌥⌘2 | Chụp nhanh vào tệp |
-| F3 / ⌥⌘3 | Ghim ảnh/chữ đã sao chép |
-| ⇧F3 / ⇧⌥⌘3 | Ẩn / hiện mọi ghim |
-| F4 / ⌥⌘4 | Chụp và đọc chữ |
-| ⇧F4 / ⇧⌥⌘4 | Chụp và sao chép chữ |
+| **F1** · ⌥⌘1 / Ctrl+Alt+1 | Chụp |
+| **Shift+F1** · ⌥⌘2 / Ctrl+Alt+2 | Chụp nhanh vào tệp |
+| **F3** · ⌥⌘3 / Ctrl+Alt+3 | Ghim ảnh/chữ đã sao chép |
+| **Shift+F3** · ⇧⌥⌘3 / Ctrl+Alt+Shift+3 | Ẩn / hiện mọi ghim |
+| **F4** · ⌥⌘4 / Ctrl+Alt+4 | Chụp và đọc chữ |
+| **Shift+F4** · ⇧⌥⌘4 / Ctrl+Alt+Shift+4 | Chụp và sao chép chữ |
 | Enter | Sao chép vùng chụp |
-| ⌘S | Lưu |
-| ⌘T, chuột giữa | Ghim |
-| ⌘O | Đọc chữ |
-| ⇧⌘C | Sao chép chữ |
+| ⌘S / Ctrl+S | Lưu |
+| ⌘T / Ctrl+T, chuột giữa | Ghim |
+| ⌘O / Ctrl+O | Đọc chữ |
+| ⇧⌘C / Ctrl+Shift+C | Sao chép chữ |
 | Mũi tên, W A S D | Dịch 1 px (Shift: 10 px) |
 | Cuộn chuột | Khi chụp: chọn cửa sổ lớn/nhỏ hơn; trên ghim: phóng to |
-| Chuột phải | Bỏ vùng đã chọn / thoát |
+| Chuột phải | Bỏ vùng đã chọn, hoặc thoát |
 | Esc | Huỷ |
-
-## Cài đặt
-
-Tải `viewshot-<phiên bản>-macOS.zip` ở tab Actions (artifact) hoặc Releases, giải nén, kéo `viewshot.app` vào Applications.
-Lần đầu chạy: macOS hỏi quyền **Ghi màn hình & âm thanh hệ thống**; bật viewshot rồi mở lại ứng dụng.
-Bản build ad-hoc chưa công chứng (notarize), nên lần đầu cần chuột phải > Mở.
-
-Yêu cầu macOS 14 Sonoma trở lên, chạy được trên Apple Silicon và Intel.
 
 ## Tự build
 
+Cần [Rust](https://rustup.rs), Node.js 20+, và trên Windows thêm Visual Studio Build Tools (C++).
+
 ```bash
-swift test                            # kiểm thử phần lõi
-swift run ViewShot                    # chạy thử (không có bundle, quyền ghi màn hình gắn với Terminal)
-VERSION=0.1.0 scripts/build-app.sh    # tạo build/viewshot.app và zip (universal)
+npm install
+npm run dev          # chạy thử
+npm run build        # tạo bộ cài trong src-tauri/target/release/bundle
+cargo test --manifest-path src-tauri/Cargo.toml --lib
 ```
 
-Ký để phân phối: `SIGN_IDENTITY="Developer ID Application: ..." scripts/build-app.sh`, sau đó `xcrun notarytool submit`.
+Ký số và phát hành: [docs/SIGNING.md](docs/SIGNING.md).
 
 ## Cấu trúc
 
 ```
-Sources/ViewShotCore/  logic thuần (hình học, tên tệp, dàn chữ OCR thành dòng/bảng), có unit test
-Sources/ViewShot/      ứng dụng: menu bar, phím tắt, màn phủ chụp, công cụ vẽ, ghim, OCR, cài đặt
-Tests/ViewShotCoreTests/ XCTest
-scripts/build-app.sh   đóng gói .app + zip
+src-tauri/src/lib.rs        khay hệ thống, phím tắt, màn phủ, ghim, sao chép, lưu
+src-tauri/src/capture.rs    chụp màn hình dưới chuột (xcap), dò khung cửa sổ
+src-tauri/src/ocr/          Windows.Media.Ocr / Apple Vision
+src-tauri/src/layout.rs     dàn chữ OCR thành dòng và bảng (có test)
+src-tauri/src/naming.rs     tên tệp (có test)
+ui/overlay.*                chọn vùng, kính lúp, công cụ vẽ trên canvas
+ui/pin.html, text.html, settings.html, toast.html
 ```
 
-## Lộ trình
+## Nguồn gốc
 
-- [ ] Chụp cuộn (long screenshot) ghép bằng so khớp dải ảnh
-- [ ] Dò control trong cửa sổ qua Accessibility API
-- [ ] Đổi phím tắt trong Cài đặt, nhường phím tắt cho ứng dụng toàn màn hình
-- [ ] Chụp trải nhiều màn hình cùng lúc
-- [ ] Biểu tượng ứng dụng, ký Developer ID và công chứng, tự kiểm tra cập nhật
+viewshot là bản viết lại **clean-room**, lấy bộ tính năng và bảng phím tắt của [sniplite](https://github.com/MrTangLuyao/sniplite) (Windows, MIT) làm đặc tả, không dùng lại mã nguồn của nó. Xem [docs/CLEANROOM.md](docs/CLEANROOM.md).
 
 ## Giấy phép
 
-[MIT](LICENSE) © 2026 NTCOM Co., Ltd. Ý tưởng và bộ tính năng lấy cảm hứng từ sniplite (MIT, © sniplite contributors).
+[MIT](LICENSE) © 2026 NTCOM Co., Ltd.
+
+---
+
+## English
+
+viewshot is a small screenshot and pin tool for Windows 10/11 and macOS 13+, built with Tauri 2 (Rust + a canvas UI).
+Press **F1** (or ⌥⌘1 / Ctrl+Alt+1), pick an area or a window, draw on it, then copy (Enter), save, pin it on top of
+every window, or read its text with the on-device OCR of the system. Downloads are on the
+[Releases](https://github.com/nhcntcom-rgb/viewshot/releases/latest) page; the Windows build is signed by NTCOM CO., LTD,
+the macOS build is Developer ID signed and notarized. Open source, no ads, no telemetry. MIT licensed.

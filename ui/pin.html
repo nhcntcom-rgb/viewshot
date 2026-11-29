@@ -1,0 +1,105 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #fff; user-select: none; -webkit-user-select: none; cursor: move; }
+  img { display: block; width: 100vw; height: 100vh; }
+  #card { box-sizing: border-box; min-height: 100vh; padding: 10px 12px; background: #fffbe0; color: #111; font: 14px/1.45 system-ui, sans-serif; white-space: pre-wrap; word-break: break-word; }
+  #frame { position: fixed; inset: 0; border: 1px solid rgba(22,119,229,.6); pointer-events: none; }
+  #zoom { position: fixed; right: 4px; bottom: 4px; padding: 1px 6px; border-radius: 4px; background: rgba(0,0,0,.6); color: #fff; font: 11px system-ui; display: none; }
+</style>
+</head>
+<body>
+<div id="frame"></div><div id="zoom"></div>
+<script src="common.js"></script>
+<script>
+const id = Number(new URLSearchParams(location.search).get('id'));
+const win = currentWindow();
+let base = null, zoom = 1, lastDown = 0, zoomTimer = 0;
+
+(async () => {
+  const info = await invoke('pin_info', { id });
+  if (!info) return win.close();
+  if (info.text) {
+    const card = document.createElement('div');
+    card.id = 'card';
+    card.textContent = info.text;
+    document.body.prepend(card);
+    const h = Math.min(Math.max(card.scrollHeight, 40), 600);
+    await win.setSize(new dpi.LogicalSize(innerWidth, h));
+  } else {
+    const img = document.createElement('img');
+    img.src = shotUrl('pin/' + id);
+    img.draggable = false;
+    document.body.prepend(img);
+  }
+  base = { w: innerWidth, h: innerHeight };
+})();
+
+document.addEventListener('mousedown', (e) => {
+  if (e.button !== 0) return;
+  const now = Date.now();
+  // Double-click closes; checked by hand because dragging swallows dblclick on Windows.
+  if (now - lastDown < 350) return win.close();
+  lastDown = now;
+  win.startDragging();
+});
+
+document.addEventListener('wheel', async (e) => {
+  if (!base) return;
+  const factor = e.deltaY < 0 ? 1.1 : 1 / 1.1;
+  const nz = Math.max(0.1, Math.min(8, zoom * factor));
+  if (nz === zoom) return;
+  const w = base.w * nz, h = base.h * nz;
+  // Keep the point under the cursor in place.
+  const x = e.screenX - (e.clientX / innerWidth) * w, y = e.screenY - (e.clientY / innerHeight) * h;
+  zoom = nz;
+  await win.setPosition(new dpi.LogicalPosition(Math.round(x), Math.round(y)));
+  await win.setSize(new dpi.LogicalSize(Math.round(w), Math.round(h)));
+  const z = document.getElementById('zoom');
+  z.textContent = Math.round(zoom * 100) + '%';
+  z.style.display = 'block';
+  clearTimeout(zoomTimer);
+  zoomTimer = setTimeout(() => (z.style.display = 'none'), 900);
+}, { passive: true });
+
+async function resetZoom() {
+  if (!base) return;
+  zoom = 1;
+  await win.setSize(new dpi.LogicalSize(base.w, base.h));
+}
+
+const isImage = () => !!document.querySelector('img');
+const ocrHere = () => invoke('pin_ocr', { id, x: screenX + innerWidth + 12, y: screenY }).catch((e) => invoke('show_toast', { message: String(e) }));
+
+document.addEventListener('keydown', (e) => {
+  const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
+  if (e.key === 'Escape' || (mod && k === 'w')) win.close();
+  else if (mod && k === 'c') isImage() ? invoke('pin_copy', { id }) : invoke('copy_text', { text: document.getElementById('card').textContent });
+  else if (mod && k === 's' && isImage()) invoke('pin_save', { id });
+  else if (mod && k === 'o' && isImage()) ocrHere();
+  else if (k === '0') resetZoom();
+});
+
+document.addEventListener('contextmenu', async (e) => {
+  e.preventDefault();
+  const { Menu } = TAURI.menu;
+  const items = [];
+  if (isImage()) {
+    items.push({ text: T('Sao chép', 'Copy'), action: () => invoke('pin_copy', { id }) });
+    items.push({ text: T('Lưu…', 'Save…'), action: () => invoke('pin_save', { id }) });
+    items.push({ text: T('Đọc chữ', 'Read text'), action: ocrHere });
+  } else {
+    items.push({ text: T('Sao chép chữ', 'Copy text'), action: () => invoke('copy_text', { text: document.getElementById('card').textContent }) });
+  }
+  items.push({ text: T('Cỡ thật (100%)', 'Actual size (100%)'), action: resetZoom });
+  items.push({ item: 'Separator' });
+  items.push({ text: T('Đóng', 'Close'), action: () => win.close() });
+  items.push({ text: T('Đóng mọi ghim', 'Close all pins'), action: () => invoke('run_action', { action: 'close-pins' }) });
+  const menu = await Menu.new({ items });
+  await menu.popup();
+});
+</script>
+</body>
+</html>

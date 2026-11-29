@@ -1,0 +1,38 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root { color-scheme: light dark; }
+  html, body { margin: 0; height: 100%; font: 14px system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; padding: 10px; box-sizing: border-box; gap: 8px; }
+  textarea { flex: 1; resize: none; font: 14px/1.5 system-ui, sans-serif; padding: 8px; border-radius: 6px; border: 1px solid #8884; }
+  .row { display: flex; justify-content: flex-end; gap: 8px; }
+  button { padding: 6px 14px; border-radius: 6px; border: 1px solid #8886; background: transparent; cursor: pointer; font: inherit; }
+  button.primary { background: #1677e5; color: #fff; border-color: #1677e5; }
+  #done { margin-right: auto; color: #34c759; align-self: center; }
+</style>
+</head>
+<body>
+<textarea id="t" spellcheck="false"></textarea>
+<div class="row"><span id="done"></span><button id="md" hidden></button><button id="copy" class="primary"></button></div>
+<script src="common.js"></script>
+<script>
+const id = Number(new URLSearchParams(location.search).get('id'));
+const ta = document.getElementById('t'), md = document.getElementById('md'), copyBtn = document.getElementById('copy'), done = document.getElementById('done');
+copyBtn.textContent = T('Sao chép', 'Copy');
+md.textContent = T('Sao chép dạng Markdown', 'Copy as Markdown');
+const flash = () => { done.textContent = T('Đã sao chép', 'Copied'); setTimeout(() => (done.textContent = ''), 1500); };
+invoke('get_text', { id }).then((out) => {
+  ta.value = out && out.text.trim() ? out.text : T('Không tìm thấy chữ trong vùng chọn.', 'No text found in the selection.');
+  if (out && out.markdown) {
+    md.hidden = false;
+    md.onclick = () => invoke('copy_text', { text: out.markdown }).then(flash);
+  }
+  ta.focus();
+});
+copyBtn.onclick = () => invoke('copy_text', { text: ta.value }).then(flash);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') currentWindow().close(); });
+</script>
+</body>
+</html>
