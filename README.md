@@ -10,16 +10,27 @@
 
 [Tải về / Download](https://github.com/nhcntcom-rgb/viewshot/releases/latest) · [Phím tắt](#phím-tắt) · [English](#english)
 
+<img src="docs/images/capture.png" alt="Chọn vùng, khoanh, đánh số, mũi tên, chữ và làm mờ kính lỏng ngay trên ảnh chụp" width="88%">
+
 </div>
 
 ## Tính năng
 
 - **Chụp vùng**: bấm phím tắt, màn hình đứng hình; kéo chọn vùng hoặc bấm một cái để lấy cửa sổ dưới chuột, cuộn chuột để chọn cửa sổ lớn hơn/nhỏ hơn. Kính lúp hiện điểm ảnh, toạ độ, mã màu (phím C chép mã màu).
-- **Vẽ lên ảnh**: chữ nhật, tròn, mũi tên, bút, bút dạ quang, chữ, đánh số, làm mờ ô vuông, làm nổi vùng; 6 màu, `[` `]` đổi cỡ nét, hoàn tác.
+- **Vẽ lên ảnh**: chữ nhật, tròn, mũi tên, bút, bút dạ quang, chữ (kéo đi được, nhấp đúp để sửa), đánh số, làm nổi vùng; 6 màu và màu tuỳ chọn, `[` `]` đổi cỡ nét, hoàn tác.
+- **Làm mờ 4 kiểu**: ô vuông, nhiễu, khối đặc, kính lỏng.
 - **Ghim**: ảnh hoặc chữ nổi trên mọi cửa sổ; kéo để di chuyển, cuộn để phóng to, nhấp đúp hoặc Esc để đóng, chuột phải có Sao chép, Lưu, Đọc chữ.
 - **Đọc chữ (OCR)** chạy hoàn toàn trên máy: Windows dùng bộ OCR có sẵn của Windows, macOS dùng Apple Vision. Bảng giữ cột khi dán vào Excel, hoặc chép dạng Markdown.
 - **Chụp nhanh** cả màn hình dưới chuột thẳng vào thư mục; tuỳ chọn tự lưu mỗi ảnh đã chép/ghim; mẫu tên tệp; PNG/JPEG.
 - **Sạch**: mã nguồn mở, không quảng cáo, không thu thập dữ liệu; nằm ở khay hệ thống (Windows) hoặc thanh menu (macOS).
+- **Tự cập nhật**: Cài đặt > Cập nhật > Cập nhật ngay; app kiểm mã SHA-256 và chữ ký số trước khi cài.
+
+<div align="center">
+<img src="docs/images/settings-hotkeys.png" alt="Tự đặt phím tắt: bấm vào ô rồi nhấn phím, ví dụ PrtSc" width="46%"> <img src="docs/images/settings-about.png" alt="Tab Giới thiệu: NTCOM Co., Ltd., Telegram, Zalo" width="46%">
+<br>
+<img src="docs/images/ocr.png" alt="Đọc chữ trong vùng chọn, bảng giữ nguyên cột" width="40%">
+<br><sub>Ảnh dựng từ giao diện thật của viewshot với dữ liệu mẫu.</sub>
+</div>
 
 ## Tải về
 
