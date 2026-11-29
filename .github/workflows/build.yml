@@ -99,6 +99,34 @@ jobs:
           name: viewshot-${{ runner.os }}
           path: dist/*
 
+      # macOS signing kit: the universal app and sign.command, which signs with the
+      # Developer ID, notarizes, staples and writes outputs/. Tried here ad-hoc.
+      - name: macOS signing kit
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          v=$(python3 -c "import json;print(json.load(open('src-tauri/tauri.conf.json'))['version'])")
+          kit="kit/viewshot-$v-macos-sign-kit"
+          mkdir -p "$kit/app"
+          ditto "${{ matrix.bundle }}/macos/viewshot.app" "$kit/app/viewshot.app"
+          cp packaging/macos/sign.command packaging/macos/README.txt "$kit/"
+          chmod +x "$kit/sign.command"
+          printf '%s' "$v" > "$kit/version.txt"
+          bash -n "$kit/sign.command"
+          # Dry run on a copy: ad-hoc identity, no notarization, nothing uploaded.
+          ditto "$kit" "$RUNNER_TEMP/kit-test"
+          IDENTITY=- SKIP_NOTARY=1 NO_OPEN=1 NO_UPLOAD=1 bash "$RUNNER_TEMP/kit-test/sign.command"
+          ls -la "$RUNNER_TEMP/kit-test/outputs"
+          test -f "$RUNNER_TEMP/kit-test/outputs/viewshot_${v}_universal.dmg"
+          (cd kit && ditto -c -k --keepParent "viewshot-$v-macos-sign-kit" "viewshot-$v-macos-sign-kit.zip")
+          ls -la kit/*.zip
+
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: viewshot-macos-sign-kit
+          path: kit/*.zip
+
       # Signing kit: the unsigned app, the NSIS script and NSIS itself, plus
       # sign.cmd/sign.ps1 that sign with the YubiKey on a PC and write outputs\.
       - name: Windows signing kit

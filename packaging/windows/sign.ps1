@@ -204,6 +204,27 @@ Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
 
 Write-Host ""
 Get-ChildItem $out | ForEach-Object { Write-Host ("  {0,-48} {1,8:N0} KB" -f $_.Name, ($_.Length / 1KB)) }
+Step "Chuyển bộ cài đã ký"
+$files = @((Join-Path $out $setupName), (Join-Path $out $portableName), (Join-Path $out "SHA256SUMS.txt"))
+$gh = Get-Command gh -ErrorAction SilentlyContinue
+if ($gh) {
+  & gh auth status *> $null
+  if ($LASTEXITCODE -eq 0) {
+    & gh release view "v$Version" --repo nhcntcom-rgb/viewshot *> $null
+    if ($LASTEXITCODE -eq 0) {
+      & gh release upload "v$Version" --repo nhcntcom-rgb/viewshot --clobber @files
+      if ($LASTEXITCODE -eq 0) { Write-Host "  OK  đã tải lên GitHub Release v$Version (bản nháp)" -ForegroundColor Green }
+    } else { Write-Host "  Chưa có bản phát hành v$Version trên GitHub, bỏ qua bước tải lên." }
+  } else { Write-Host "  Chưa đăng nhập GitHub CLI (gh auth login), bỏ qua tải lên GitHub." }
+} else { Write-Host "  Chưa cài GitHub CLI (gh), bỏ qua tải lên GitHub." }
+$od = if ($env:OneDriveCommercial) { $env:OneDriveCommercial } else { $env:OneDrive }
+if ($od -and (Test-Path (Join-Path $od "WikiAI"))) {
+  $target = Join-Path $od "WikiAI\Projects\WikiAI_OS\viewshot\signed\$Version\windows"
+  New-Item -ItemType Directory -Force $target | Out-Null
+  Copy-Item $files $target -Force
+  Write-Host "  OK  đã chép vào OneDrive: $target" -ForegroundColor Green
+}
+
 Write-Host ""
 Write-Host "XONG. Bộ cài đã ký nằm trong: $out" -ForegroundColor Green
 Start-Process explorer.exe $out
