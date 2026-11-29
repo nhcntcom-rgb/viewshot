@@ -19,6 +19,10 @@ The Tauri bundler imports the certificate into a temporary keychain, signs with 
 
 The private key never leaves the YubiKey, so Windows signing cannot run on GitHub's machines. On the PC with the key:
 
+- **Signing kit (recommended, nothing to install):** every CI run uploads the artifact `viewshot-windows-sign-kit`
+  (unsigned `viewshot.exe`, the NSIS script, NSIS, `sign.cmd`/`sign.ps1`). Unzip it, double-click `sign.cmd`,
+  enter the YubiKey PIN. It signs the program, builds the installer, signs the installer and its uninstaller,
+  verifies every signature and writes `outputs\` (setup.exe, portable exe, SHA256SUMS.txt, a zip).
 - Full signed build (app, installer, uninstaller, MSI, portable): `scripts\windows\build-signed.ps1`
 - Or sign the files of a draft release made by CI: `scripts\windows\sign-release.ps1 -Tag v0.2.0`
 

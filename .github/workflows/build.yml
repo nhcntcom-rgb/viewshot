@@ -99,6 +99,47 @@ jobs:
           name: viewshot-${{ runner.os }}
           path: dist/*
 
+      # Signing kit: the unsigned app, the NSIS script and NSIS itself, plus
+      # sign.cmd/sign.ps1 that sign with the YubiKey on a PC and write outputs\.
+      - name: Windows signing kit
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $v = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $kit = "kit/viewshot-$v-windows-sign-kit"
+          New-Item -ItemType Directory -Force "$kit/app", "$kit/installer", "$kit/tools" | Out-Null
+          Copy-Item src-tauri/target/release/viewshot.exe "$kit/app/"
+          Copy-Item src-tauri/icons/icon.ico "$kit/app/viewshot.ico"
+          Invoke-WebRequest "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile "$kit/app/MicrosoftEdgeWebview2Setup.exe"
+          Copy-Item packaging/windows/viewshot.nsi "$kit/installer/"
+          Copy-Item packaging/windows/sign.cmd, packaging/windows/sign.ps1, packaging/windows/README.txt "$kit/"
+          Set-Content "$kit/version.txt" $v -NoNewline
+          # sign.ps1 must parse in Windows PowerShell 5.1 and PowerShell 7.
+          foreach ($sh in "powershell", "pwsh") {
+            & $sh -NoProfile -Command "`$e = `$null; [void][System.Management.Automation.Language.Parser]::ParseFile('$kit/sign.ps1', [ref]`$null, [ref]`$e); if (`$e) { `$e | ForEach-Object { Write-Error `$_.ToString() }; exit 1 }"
+            if ($LASTEXITCODE -ne 0) { throw "sign.ps1 does not parse in $sh" }
+          }
+          # NSIS: the copy Tauri downloaded, else the one on the runner. Take the folder that has Stubs.
+          $cands = @(Get-ChildItem "$env:LOCALAPPDATA/tauri" -Recurse -Filter makensis.exe -ErrorAction SilentlyContinue) +
+                   @(Get-ChildItem "${env:ProgramFiles(x86)}/NSIS" -Filter makensis.exe -ErrorAction SilentlyContinue)
+          $nsis = $cands | Where-Object { Test-Path (Join-Path $_.DirectoryName "Stubs") } | Select-Object -First 1
+          if (-not $nsis) { throw "NSIS not found" }
+          Write-Host "NSIS from $($nsis.DirectoryName)"
+          Copy-Item $nsis.DirectoryName "$kit/tools/nsis" -Recurse
+          # Prove the installer script builds (unsigned) before shipping the kit.
+          $app = (Resolve-Path "$kit/app").Path
+          & "$kit/tools/nsis/makensis.exe" /V2 "/DVERSION=$v" "/DSRC=$app" "/DOUTFILE=$env:RUNNER_TEMP\test-setup.exe" "$kit/installer/viewshot.nsi"
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
+          Get-Item "$env:RUNNER_TEMP\test-setup.exe" | Format-List Name, Length
+          Compress-Archive -Path $kit -DestinationPath "kit/viewshot-$v-windows-sign-kit.zip"
+          Get-ChildItem kit/*.zip | Format-List Name, Length
+
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: viewshot-windows-sign-kit
+          path: kit/*.zip
+
       # Tags make a draft release; Windows files are signed with the YubiKey
       # afterwards (scripts/windows/sign-release.ps1), then the draft is published.
       - name: Draft release
