@@ -21,18 +21,81 @@ Write-Host "viewshot $Version - ký số và đóng gói bộ cài Windows" -For
 
 # 1. Chứng thư trên YubiKey
 Step "Kiểm tra chứng thư ký mã trên YubiKey"
-function Get-SigningCert { Get-ChildItem Cert:\CurrentUser\My | Where-Object Thumbprint -eq $Thumbprint | Select-Object -First 1 }
+$script:machineStore = $false
+function Get-SigningCert {
+  foreach ($store in "Cert:\CurrentUser\My", "Cert:\LocalMachine\My") {
+    $c = Get-ChildItem $store -ErrorAction SilentlyContinue | Where-Object Thumbprint -eq $Thumbprint | Select-Object -First 1
+    if ($c) { $script:machineStore = ($store -like "*LocalMachine*"); return $c }
+  }
+  return $null
+}
+
+# Tìm nguyên nhân khi Windows chưa thấy chứng thư; trả về true nếu đã sửa được gì đó đáng thử lại.
+function Show-Diagnosis {
+  Write-Host ""
+  Write-Host "  Chẩn đoán:" -ForegroundColor Yellow
+  $fixed = $false
+  foreach ($svc in "SCardSvr", "CertPropSvc") {
+    $s = Get-Service $svc -ErrorAction SilentlyContinue
+    if (-not $s) { Write-Host "   - Dịch vụ ${svc}: không có trên máy"; continue }
+    if ($s.Status -ne "Running") {
+      try {
+        if ($s.StartType -eq "Disabled") { Set-Service $svc -StartupType Manual -ErrorAction Stop }
+        Start-Service $svc -ErrorAction Stop
+        Write-Host "   - Dịch vụ ${svc}: đang tắt, đã bật lên" -ForegroundColor Green
+        $fixed = $true
+      } catch {
+        Write-Host "   - Dịch vụ ${svc}: đang tắt, KHÔNG bật được (chạy sign.cmd bằng Run as administrator)" -ForegroundColor Red
+      }
+    } else {
+      Write-Host "   - Dịch vụ ${svc}: đang chạy"
+    }
+  }
+  $driver = Get-ChildItem "HKLM:\SOFTWARE\Microsoft\Cryptography\Calais\SmartCards" -ErrorAction SilentlyContinue |
+    Where-Object { $_.PSChildName -match "YubiKey" }
+  if ($driver) {
+    Write-Host "   - YubiKey Smart Card Minidriver: đã cài"
+  } else {
+    Write-Host "   - YubiKey Smart Card Minidriver: CHƯA CÀI" -ForegroundColor Red
+    Write-Host "     Tải bản Windows x64 tại https://www.yubico.com/support/download/smart-card-drivers-tools/ , cài xong rút cắm lại YubiKey."
+  }
+  $readers = @(Get-PnpDevice -Class SmartCardReader -PresentOnly -ErrorAction SilentlyContinue)
+  if ($readers.Count -gt 0) {
+    Write-Host ("   - Đầu đọc thẻ: {0}" -f (($readers | ForEach-Object FriendlyName) -join "; "))
+  } else {
+    Write-Host "   - Đầu đọc thẻ: không thấy YubiKey (kiểm tra đã cắm chưa, thử cổng USB khác)" -ForegroundColor Red
+  }
+  $scinfo = (certutil -scinfo -silent 2>&1 | Out-String) -replace "\s", ""
+  if ($scinfo -match $Thumbprint) {
+    Write-Host "   - Chứng thư 4B62...255F: CÓ trên YubiKey, nhưng Windows chưa nạp vào kho"
+  } elseif ($scinfo -match "(?i)YubiKey") {
+    Write-Host "   - YubiKey đọc được nhưng không thấy chứng thư 4B62...255F trên khoá này (cắm nhầm khoá?)" -ForegroundColor Red
+  }
+  return $fixed
+}
+
 $cert = Get-SigningCert
 if (-not $cert -or -not $cert.HasPrivateKey) {
   Write-Host "  Chưa thấy chứng thư có khoá, thử nạp lại từ YubiKey (certutil -user -repairstore)..."
   certutil -user -repairstore My $Thumbprint | Out-Null
   $cert = Get-SigningCert
 }
-if (-not $cert) { Fail "Không thấy chứng thư $Thumbprint. Cắm YubiKey, cài YubiKey Smart Card Minidriver, rút cắm lại rồi chạy lại." }
-if (-not $cert.HasPrivateKey) { Fail "Có chứng thư nhưng không truy cập được khoá trên YubiKey (HasPrivateKey = False). Cài YubiKey Smart Card Minidriver và kiểm tra dịch vụ SCardSvr, CertPropSvc." }
+$attempt = 0
+while ((-not $cert -or -not $cert.HasPrivateKey) -and $attempt -lt 3) {
+  $attempt++
+  [void](Show-Diagnosis)
+  Write-Host ""
+  $answer = Read-Host "  Sửa xong mục báo đỏ (nếu có), RÚT RA CẮM LẠI YubiKey, đợi 5 giây rồi nhấn Enter để thử lại (gõ q để thoát)"
+  if ($answer -eq "q") { exit 1 }
+  certutil -user -repairstore My $Thumbprint | Out-Null
+  $cert = Get-SigningCert
+}
+if (-not $cert) { Fail "Vẫn không thấy chứng thư $Thumbprint. Gửi ảnh màn hình phần Chẩn đoán ở trên cho bộ phận kỹ thuật." }
+if (-not $cert.HasPrivateKey) { Fail "Có chứng thư nhưng không truy cập được khoá trên YubiKey (HasPrivateKey = False). Cài YubiKey Smart Card Minidriver rồi rút cắm lại khoá." }
 if ($cert.NotAfter -lt (Get-Date)) { Fail "Chứng thư đã hết hạn ngày $($cert.NotAfter)." }
 Write-Host "  $($cert.Subject)"
 Write-Host "  Hiệu lực đến: $($cert.NotAfter)"
+if ($script:machineStore) { Write-Host "  (nằm trong kho LocalMachine)" }
 
 # 2. signtool
 Step "Tìm signtool.exe"
@@ -64,7 +127,8 @@ if (-not $signtool) { Fail "Không tìm được signtool.exe. Cài Windows SDK 
 Write-Host "  $signtool"
 
 function Sign-File($file) {
-  & $signtool sign /sha1 $Thumbprint /fd sha256 /tr $TimestampUrl /td sha256 /d "viewshot" /du "https://github.com/nhcntcom-rgb/viewshot" $file
+  $sm = @(); if ($script:machineStore) { $sm = @("/sm") }
+  & $signtool sign @sm /sha1 $Thumbprint /fd sha256 /tr $TimestampUrl /td sha256 /d "viewshot" /du "https://github.com/nhcntcom-rgb/viewshot" $file
   if ($LASTEXITCODE -ne 0) { Fail "Ký thất bại: $file" }
 }
 function Test-Signed($file) {
@@ -84,7 +148,8 @@ Sign-File (Join-Path $work "viewshot.exe")
 Step "Đóng gói bộ cài và ký (bộ cài + trình gỡ cài)"
 $setupName = "viewshot_${Version}_x64-setup.exe"
 $setup = Join-Path $work $setupName
-$signLine = "`"$signtool`" sign /sha1 $Thumbprint /fd sha256 /tr $TimestampUrl /td sha256 /d viewshot"
+$smFlag = if ($script:machineStore) { "/sm " } else { "" }
+$signLine = "`"$signtool`" sign $smFlag/sha1 $Thumbprint /fd sha256 /tr $TimestampUrl /td sha256 /d viewshot"
 $defs = Join-Path $work "signdefs.nsh"
 Set-Content $defs -Encoding ASCII -Value @(
   "!finalize '$signLine `"%1`"'",
