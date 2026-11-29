@@ -118,6 +118,32 @@ const hovered = () => (S.phase === 'choosing' ? S.candidates[S.ci] : null);
 
 // MARK: drawing
 
+const textSize = (m) => Math.max(14, m.width * 6);
+const textFont = (m) => `600 ${textSize(m)}px system-ui, sans-serif`;
+
+// Box around a text mark, in logical units.
+function textBox(m) {
+  ctx.save();
+  ctx.font = textFont(m);
+  const lines = m.text.split('\n');
+  const w = Math.max(...lines.map((l) => ctx.measureText(l).width));
+  ctx.restore();
+  const p = m.points[0];
+  return { x: p.x - 4, y: p.y - 3, w: w + 8, h: lines.length * textSize(m) * 1.25 + 4 };
+}
+
+// Topmost text mark under the point.
+function textAt(p) {
+  for (let i = S.marks.length - 1; i >= 0; i--) {
+    const m = S.marks[i];
+    if (m.tool === 'text' && inside(textBox(m), p)) return m;
+  }
+  return null;
+}
+
+// Text marks can be dragged when no tool or the text tool is picked.
+const canDragText = () => S.phase === 'chosen' && (!S.tool || S.tool === 'text');
+
 function drawMark(c, m, clip) {
   c.save();
   c.strokeStyle = c.fillStyle = m.color;
@@ -144,9 +170,9 @@ function drawMark(c, m, clip) {
       c.beginPath(); c.moveTo(a.x, a.y); m.points.forEach((p) => c.lineTo(p.x, p.y)); c.stroke();
       break;
     case 'text':
-      c.font = `600 ${Math.max(14, m.width * 6)}px system-ui, sans-serif`;
+      c.font = textFont(m);
       c.textBaseline = 'top';
-      m.text.split('\n').forEach((line, i) => c.fillText(line, a.x, a.y + i * Math.max(14, m.width * 6) * 1.25));
+      m.text.split('\n').forEach((line, i) => c.fillText(line, a.x, a.y + i * textSize(m) * 1.25));
       break;
     case 'counter': {
       const d = Math.max(22, m.width * 7);
@@ -291,6 +317,15 @@ function draw() {
     ctx.save();
     ctx.beginPath(); ctx.rect(S.sel.x, S.sel.y, S.sel.w, S.sel.h); ctx.clip();
     [...S.marks, ...(S.current ? [S.current] : [])].forEach((m) => drawMark(ctx, m, S.sel));
+    const hot = S.drag?.type === 'moveText' ? S.drag.mark : canDragText() && !S.drag ? textAt(S.mouse) : null;
+    if (hot) {
+      const b = textBox(hot);
+      ctx.setLineDash([4, 3]);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(22,119,229,.9)';
+      ctx.strokeRect(b.x, b.y, b.w, b.h);
+      ctx.setLineDash([]);
+    }
     ctx.restore();
   }
   if (focus && focus.w > 0) {
@@ -483,7 +518,8 @@ const pt = (e) => ({ x: Math.max(0, Math.min(e.clientX, S.W)), y: Math.max(0, Ma
 
 function setCursor() {
   let c = 'crosshair';
-  if (S.phase === 'chosen' && !S.tool) {
+  if (S.drag?.type === 'moveText' || (canDragText() && !S.drag && textAt(S.mouse))) c = 'move';
+  else if (S.phase === 'chosen' && !S.tool) {
     const h = hitHandle(S.sel, S.mouse);
     if (h) c = { n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize', nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize' }[h];
     else if (inside(S.sel, S.mouse)) c = 'move';
@@ -499,6 +535,13 @@ canvas.addEventListener('mousemove', (e) => {
     if (d.type === 'create') S.sel = rectFrom(d.start, p);
     else if (d.type === 'move') S.sel = clampMove({ ...d.orig, x: d.orig.x + p.x - d.start.x, y: d.orig.y + p.y - d.start.y });
     else if (d.type === 'resize') S.sel = resize(S.sel, d.handle, p);
+    else if (d.type === 'moveText') {
+      // Keep the whole text inside the area (it may be wider than the area: then pin it left).
+      const b = textBox(d.mark), bw = b.w - 8, bh = b.h - 4;
+      const nx = Math.max(S.sel.x + 4, Math.min(d.orig.x + p.x - d.start.x, S.sel.x + S.sel.w - bw - 4));
+      const ny = Math.max(S.sel.y + 3, Math.min(d.orig.y + p.y - d.start.y, S.sel.y + S.sel.h - bh - 3));
+      d.mark.points = [{ x: nx, y: ny }, { x: nx, y: ny }];
+    }
     else if (d.type === 'draw' && S.current) {
       if (S.current.tool === 'pen' || S.current.tool === 'marker') S.current.points.push(p);
       else S.current.points[1] = p;
@@ -514,6 +557,16 @@ canvas.addEventListener('mousedown', (e) => {
   if (e.button === 1) { if (S.phase === 'chosen') pin(); return; }
   if (e.button === 2) { stepBack(); return; }
   commitNote();
+  if (canDragText()) {
+    const m = textAt(p);
+    if (m) {
+      // Bring it to the front, then drag.
+      S.marks.splice(S.marks.indexOf(m), 1);
+      S.marks.push(m);
+      S.drag = { type: 'moveText', mark: m, start: p, orig: { ...m.points[0] } };
+      return;
+    }
+  }
   if (S.phase === 'chosen') {
     if (S.tool && inside(S.sel, p)) { startMark(p); return; }
     if (S.tool) return;
@@ -537,6 +590,16 @@ addEventListener('mouseup', (e) => {
   } else if (d.type === 'draw') finishMark();
   else placeToolbar();
   draw();
+});
+
+// Double-click a text mark to edit it again.
+canvas.addEventListener('dblclick', (e) => {
+  if (!canDragText()) return;
+  const m = textAt(pt(e));
+  if (!m) return;
+  S.drag = null;
+  S.marks.splice(S.marks.indexOf(m), 1);
+  startNote({ x: m.points[0].x - 5, y: m.points[0].y - 3 }, m);
 });
 
 canvas.addEventListener('wheel', (e) => {
@@ -586,15 +649,18 @@ function finishMark() {
   if (!tiny) S.marks.push(m);
 }
 
-function startNote(p) {
+function startNote(p, from) {
   const n = document.createElement('div');
   n.className = 'note';
   n.contentEditable = 'plaintext-only';
   n.style.left = p.x + 'px';
   n.style.top = p.y + 'px';
-  n.style.color = S.color;
-  n.style.fontSize = Math.max(14, S.width * 6) + 'px';
+  const color = from ? from.color : S.color, width = from ? from.width : S.width;
+  n.style.color = color;
+  n.style.fontSize = Math.max(14, width * 6) + 'px';
   n.dataset.x = p.x; n.dataset.y = p.y;
+  n.dataset.color = color; n.dataset.width = width;
+  if (from) n.textContent = from.text;
   n.addEventListener('mousedown', (e) => e.stopPropagation());
   n.addEventListener('keydown', (e) => {
     e.stopPropagation();
@@ -603,7 +669,13 @@ function startNote(p) {
   });
   document.body.appendChild(n);
   S.note = n;
-  setTimeout(() => n.focus(), 0);
+  setTimeout(() => {
+    n.focus();
+    // Caret at the end when editing existing text.
+    const sel = getSelection(), range = document.createRange();
+    range.selectNodeContents(n); range.collapse(false);
+    sel.removeAllRanges(); sel.addRange(range);
+  }, 0);
 }
 
 function commitNote() {
@@ -613,7 +685,7 @@ function commitNote() {
   const text = n.innerText.replace(/\s+$/, '');
   const p = { x: +n.dataset.x + 5, y: +n.dataset.y + 3 };
   n.remove();
-  if (text) S.marks.push({ tool: 'text', color: S.color, width: S.width, points: [p, p], text });
+  if (text) S.marks.push({ tool: 'text', color: n.dataset.color || S.color, width: +n.dataset.width || S.width, points: [p, p], text });
   draw();
 }
 
