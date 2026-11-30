@@ -51,6 +51,22 @@ reset();
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Health: a heartbeat while a capture is on screen (the app closes a silent
+// overlay), errors go to viewshot.log, and a lost canvas closes the capture.
+setInterval(() => { if (S.bitmap) invoke('overlay_ping'); }, 1000);
+addEventListener('error', (e) => invoke('log_error', { message: `overlay: ${e.message} @ ${e.filename}:${e.lineno}` }));
+addEventListener('unhandledrejection', (e) => invoke('log_error', { message: `overlay: ${e.reason}` }));
+canvas.addEventListener('contextlost', (e) => {
+  e.preventDefault();
+  reset();
+  invoke('overlay_crashed', { reason: 'canvas context lost (graphics driver reset)' });
+});
+// Esc is taken system-wide while capturing; the app forwards it here.
+TAURI.event.listen('overlay-escape', () => {
+  if (S.note) { S.note.textContent = ''; commitNote(); canvas.focus(); }
+  else close();
+});
+
 TAURI.event.listen('capture', async (e) => {
   reset();
   const info = e.payload;
@@ -188,6 +204,14 @@ function drawMark(c, m, clip) {
       if (rr.w < 2 || rr.h < 2) break;
       const style = m.style || 'pixel';
       if (style === 'solid') { c.fillStyle = m.color; c.fillRect(rr.x, rr.y, rr.w, rr.h); break; }
+      // While the mark is being dragged, show a cheap pixelated preview; the real
+      // effect (blur, grain) is made once on release. Rebuilding it on every mouse
+      // move overloaded the GPU on large screens.
+      if (m === S.current) {
+        c.imageSmoothingEnabled = false;
+        c.drawImage(pixelate(rr, 16), rr.x, rr.y, rr.w, rr.h);
+        break;
+      }
       const key = style + JSON.stringify(rr);
       if (!m.cache || m.cacheKey !== key) { m.cache = obscure(style, rr); m.cacheKey = key; }
       if (style === 'glass') { drawGlass(c, m.cache, rr); break; }
@@ -244,7 +268,8 @@ function rng(seed) {
 function noise(r) {
   const px = pixelRect(r);
   const out = document.createElement('canvas');
-  out.width = Math.max(1, px.w); out.height = Math.max(1, px.h);
+  // Grain at logical resolution (a quarter of the pixels on a 2x screen): looks the same, far less work.
+  out.width = Math.max(1, Math.round(r.w)); out.height = Math.max(1, Math.round(r.h));
   const c = out.getContext('2d');
   c.drawImage(blurred(r, 24), 0, 0, out.width, out.height);
   const img = c.getImageData(0, 0, out.width, out.height), d = img.data;
@@ -630,6 +655,7 @@ function finishMark() {
   const m = S.current;
   S.current = null;
   if (!m) return;
+  m.cache = null; // made at full quality on the next draw
   const r = rectFrom(m.points[0], m.points[m.points.length - 1]);
   const tiny = m.tool === 'pen' || m.tool === 'marker' ? m.points.length < 3 : r.w < 3 && r.h < 3;
   if (!tiny) S.marks.push(m);

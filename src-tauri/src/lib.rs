@@ -12,7 +12,7 @@ use serde::Serialize;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 use tauri::ipc::{InvokeBody, Request};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -20,7 +20,7 @@ use tauri_plugin_opener::OpenerExt;
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
 
 use capture::Frame;
 use settings::Settings;
@@ -46,6 +46,10 @@ struct AppState {
     next_id: AtomicU32,
     pins_hidden: AtomicBool,
     capturing: AtomicBool,
+    /// The overlay is on screen and should be sending heartbeats.
+    overlay_live: AtomicBool,
+    /// Time of the overlay's last heartbeat (ms since the Unix epoch).
+    last_ping: AtomicI64,
     settings: Mutex<Settings>,
     /// Hotkeys currently registered with the system, and their action.
     registered: Mutex<Vec<(Shortcut, String)>>,
@@ -482,6 +486,77 @@ fn apply_hotkeys(app: &AppHandle) -> Vec<HotkeyStatus> {
 
 // MARK: commands (overlay)
 
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+/// Appends a line to viewshot.log in the app log folder (kept under 1 MB).
+fn log_line(app: &AppHandle, msg: &str) {
+    if let Ok(dir) = app.path().app_log_dir() {
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join("viewshot.log");
+        if std::fs::metadata(&file).map(|m| m.len() > 1_000_000).unwrap_or(false) {
+            let _ = std::fs::rename(&file, dir.join("viewshot.old.log"));
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&file) {
+            use std::io::Write;
+            let _ = writeln!(f, "{} v{} {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), app.package_info().version, msg);
+        }
+    }
+}
+
+/// Esc while capturing is taken system-wide, so the capture can always be left,
+/// even when the overlay page has stopped responding.
+fn escape_key() -> Shortcut {
+    Shortcut::new(None, Code::Escape)
+}
+
+fn handle_escape(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if !state.overlay_live.load(Ordering::SeqCst) {
+        return;
+    }
+    if now_ms() - state.last_ping.load(Ordering::SeqCst) < 2500 {
+        // The page is alive: let it handle Esc (cancel a note, or close).
+        let _ = app.emit_to("overlay", "overlay-escape", ());
+    } else {
+        force_close_overlay(app, "Esc while the overlay was not responding");
+    }
+}
+
+/// Hides a stuck overlay and reloads its page (a crashed renderer is recreated).
+fn force_close_overlay(app: &AppHandle, why: &str) {
+    let state = app.state::<AppState>();
+    if !state.overlay_live.swap(false, Ordering::SeqCst) {
+        return;
+    }
+    log_line(app, &format!("overlay force-closed: {why}"));
+    let _ = app.global_shortcut().unregister(escape_key());
+    *state.frame.lock().unwrap() = None;
+    state.capturing.store(false, Ordering::SeqCst);
+    let app2 = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(w) = overlay(&app2) {
+            let _ = w.hide();
+            let _ = w.reload();
+        }
+    });
+    toast(app, t("Màn chụp không phản hồi nên viewshot đã tự đóng. Chụp lại được ngay.", "The capture stopped responding and was closed. You can capture again."));
+}
+
+fn overlay_started(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    state.last_ping.store(now_ms(), Ordering::SeqCst);
+    state.overlay_live.store(true, Ordering::SeqCst);
+    let _ = app.global_shortcut().register(escape_key());
+}
+
+fn overlay_stopped(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    state.overlay_live.store(false, Ordering::SeqCst);
+    let _ = app.global_shortcut().unregister(escape_key());
+}
+
 #[tauri::command]
 fn overlay_ready(app: AppHandle) {
     if let Some(w) = overlay(&app) {
@@ -489,10 +564,12 @@ fn overlay_ready(app: AppHandle) {
         platform::raise_overlay(&w);
         let _ = w.set_focus();
     }
+    overlay_started(&app);
 }
 
 #[tauri::command]
 fn overlay_close(app: AppHandle, state: tauri::State<'_, AppState>) {
+    overlay_stopped(&app);
     if let Some(w) = overlay(&app) {
         let _ = w.hide();
     }
@@ -502,9 +579,35 @@ fn overlay_close(app: AppHandle, state: tauri::State<'_, AppState>) {
 
 #[tauri::command]
 fn overlay_hide(app: AppHandle) {
+    overlay_stopped(&app);
     if let Some(w) = overlay(&app) {
         let _ = w.hide();
     }
+}
+
+/// Heartbeat from the overlay page while a capture is on screen.
+#[tauri::command]
+fn overlay_ping(state: tauri::State<'_, AppState>) {
+    state.last_ping.store(now_ms(), Ordering::SeqCst);
+}
+
+/// Errors from the web pages, kept in viewshot.log for diagnosis.
+#[tauri::command]
+fn log_error(app: AppHandle, message: String) {
+    log_line(&app, &format!("ui error: {}", message.chars().take(2000).collect::<String>()));
+}
+
+/// The overlay lost its canvas (graphics driver reset): close it cleanly.
+#[tauri::command]
+fn overlay_crashed(app: AppHandle, reason: String) {
+    force_close_overlay(&app, &reason);
+}
+
+#[tauri::command]
+fn open_logs(app: AppHandle) -> Result<(), String> {
+    let dir = app.path().app_log_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    app.opener().open_path(dir.to_string_lossy().to_string(), None::<&str>).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -886,6 +989,10 @@ pub fn run() {
                 tauri_plugin_global_shortcut::Builder::new()
                     .with_handler(|app, shortcut, event| {
                         if event.state() == ShortcutState::Pressed {
+                            if *shortcut == escape_key() {
+                                handle_escape(app);
+                                return;
+                            }
                             let action = app.state::<AppState>().registered.lock().unwrap().iter().find(|(s, _)| s == shortcut).map(|(_, a)| a.clone());
                             if let Some(action) = action {
                                 dispatch(app, &action);
@@ -896,6 +1003,16 @@ pub fn run() {
             )?;
             let failed: Vec<String> = apply_hotkeys(&handle).into_iter().filter(|h| !h.ok).map(|h| h.label).collect();
             auto_update_check(&handle);
+            // Watchdog: an overlay that stops sending heartbeats is closed, so a
+            // stuck renderer can never keep the screen covered.
+            let wd = handle.clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_millis(1000));
+                let st = wd.state::<AppState>();
+                if st.overlay_live.load(Ordering::SeqCst) && now_ms() - st.last_ping.load(Ordering::SeqCst) > 6000 {
+                    force_close_overlay(&wd, "no heartbeat for 6 s");
+                }
+            });
             if !failed.is_empty() {
                 toast(&handle, &format!("{}{}", t("Phím tắt đã bị app khác dùng: ", "Hotkeys taken by another app: "), failed.join(", ")));
             }
@@ -913,7 +1030,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            overlay_ready, overlay_close, overlay_hide, copy_image, save_image, pin_image, ocr_image, ocr_copy, copy_text, show_toast, run_action,
+            overlay_ready, overlay_close, overlay_hide, overlay_ping, overlay_crashed, log_error, open_logs, copy_image, save_image, pin_image, ocr_image, ocr_copy, copy_text, show_toast, run_action,
             pin_info, pin_copy, pin_save, pin_ocr, get_text, get_settings, set_settings, choose_folder,
             get_hotkeys, set_hotkey, reset_hotkeys, pause_hotkeys, check_update, install_update, open_link
         ])
