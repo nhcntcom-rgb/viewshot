@@ -9,7 +9,6 @@ mod settings;
 mod updater;
 
 use serde::Serialize;
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
@@ -127,24 +126,83 @@ fn write_image(path: &Path, png_data: &[u8]) -> Result<(), String> {
     }
 }
 
-/// Another app (clipboard history, a chat app reading the last big image) can
-/// hold the clipboard for a while; arboard gives up after about 25 ms, so keep
-/// trying for up to 3 s.
-fn copy_png_to_clipboard(png_data: &[u8]) -> Result<(), String> {
+/// Puts the image on the clipboard, retrying for up to 3 s: another app can hold
+/// the clipboard for a while.
+fn copy_png_to_clipboard(app: &AppHandle, png_data: &[u8]) -> Result<(), String> {
     let (rgba, w, h) = decode_png(png_data)?;
     let mut wait = 20;
     let start = std::time::Instant::now();
     loop {
-        let image = arboard::ImageData { width: w as usize, height: h as usize, bytes: Cow::Borrowed(&rgba[..]) };
-        match arboard::Clipboard::new().and_then(|mut cb| cb.set_image(image)) {
+        match set_clipboard_image(app, png_data, &rgba, w, h) {
             Ok(()) => return Ok(()),
-            Err(arboard::Error::ClipboardOccupied) if start.elapsed() < std::time::Duration::from_secs(3) => {
+            Err(e) if start.elapsed() < std::time::Duration::from_secs(3) => {
+                log_line(app, &format!("copy retry: {e}"));
                 std::thread::sleep(std::time::Duration::from_millis(wait));
                 wait = (wait * 2).min(400);
             }
-            Err(e) => return Err(e.to_string()),
+            Err(e) => return Err(e),
         }
     }
+}
+
+/// Windows: everything is prepared before the clipboard is opened, so it stays
+/// open only for the copies. arboard re-encoded a PNG while holding it open
+/// (about 650 ms for a 6K shot), and SetClipboardData then failed with error
+/// 1418 (clipboard not open). The clipboard is opened for one of our windows,
+/// as Windows expects when data is set after EmptyClipboard.
+#[cfg(windows)]
+fn set_clipboard_image(app: &AppHandle, png: &[u8], rgba: &[u8], w: u32, h: u32) -> Result<(), String> {
+    use clipboard_win::{formats::CF_DIBV5, raw, register_format, Clipboard};
+    let dib = dib_v5(rgba, w, h);
+    let png_format = register_format("PNG").map(|f| f.get());
+    let owner = overlay(app).and_then(|w| w.hwnd().ok()).map(|h| h.0 as _).unwrap_or(std::ptr::null_mut());
+    let _open = Clipboard::new_attempts_for(owner, 10).map_err(|e| format!("open clipboard: {e}"))?;
+    raw::empty().map_err(|e| format!("empty clipboard: {e}"))?;
+    // PNG first: many apps take the first format they understand.
+    if let Some(f) = png_format {
+        raw::set_without_clear(f, png).map_err(|e| format!("set PNG: {e}"))?;
+    }
+    raw::set_without_clear(CF_DIBV5, &dib).map_err(|e| format!("set DIBV5: {e}"))
+}
+
+#[cfg(not(windows))]
+fn set_clipboard_image(_app: &AppHandle, _png: &[u8], rgba: &[u8], w: u32, h: u32) -> Result<(), String> {
+    let image = arboard::ImageData { width: w as usize, height: h as usize, bytes: std::borrow::Cow::Borrowed(rgba) };
+    arboard::Clipboard::new().and_then(|mut cb| cb.set_image(image)).map_err(|e| e.to_string())
+}
+
+/// CF_DIBV5 data: BITMAPV5HEADER, then 32-bit BGRA rows bottom-up (Word and
+/// WordPad cannot paste a top-down DIB).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn dib_v5(rgba: &[u8], w: u32, h: u32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(124 + rgba.len());
+    let u32le = |out: &mut Vec<u8>, v: u32| out.extend_from_slice(&v.to_le_bytes());
+    u32le(&mut out, 124); // bV5Size
+    u32le(&mut out, w); // bV5Width
+    u32le(&mut out, h); // bV5Height (positive: bottom-up)
+    out.extend_from_slice(&1u16.to_le_bytes()); // bV5Planes
+    out.extend_from_slice(&32u16.to_le_bytes()); // bV5BitCount
+    u32le(&mut out, 3); // bV5Compression = BI_BITFIELDS
+    u32le(&mut out, 4 * w * h); // bV5SizeImage
+    for _ in 0..4 {
+        u32le(&mut out, 0); // pels per meter x/y, colours used/important
+    }
+    for mask in [0x00ff_0000, 0x0000_ff00, 0x0000_00ff, 0xff00_0000] {
+        u32le(&mut out, mask); // red, green, blue, alpha masks
+    }
+    u32le(&mut out, 0x7352_4742); // bV5CSType = LCS_sRGB
+    out.extend_from_slice(&[0; 36 + 12]); // endpoints, gamma
+    u32le(&mut out, 4); // bV5Intent = LCS_GM_IMAGES
+    for _ in 0..3 {
+        u32le(&mut out, 0); // profile data, profile size, reserved
+    }
+    let row = 4 * w as usize;
+    for y in (0..h as usize).rev() {
+        for p in rgba[y * row..(y + 1) * row].chunks_exact(4) {
+            out.extend_from_slice(&[p[2], p[1], p[0], p[3]]);
+        }
+    }
+    out
 }
 
 fn save_to_folder(app: &AppHandle, png_data: &[u8]) -> Result<std::path::PathBuf, String> {
@@ -688,11 +746,11 @@ fn open_logs(app: AppHandle) -> Result<(), String> {
 async fn copy_image(app: AppHandle, request: Request<'_>) -> Result<(), String> {
     let png = raw_body(&request)?;
     let t0 = std::time::Instant::now();
-    if let Err(e) = copy_png_to_clipboard(&png) {
+    if let Err(e) = copy_png_to_clipboard(&app, &png) {
         log_line(&app, &format!("copy failed after {} ms: {e}", t0.elapsed().as_millis()));
         // Keep the shot: save it to the folder so nothing is lost.
         return Err(match save_to_folder(&app, &png) {
-            Ok(p) => format!("{} {}", t("Không chép được vào clipboard (ứng dụng khác đang giữ). Đã lưu ảnh:", "Could not copy (another app holds the clipboard). Saved as:"), p.file_name().unwrap_or_default().to_string_lossy()),
+            Ok(p) => format!("{} {}", t("Không chép được vào clipboard. Đã lưu ảnh:", "Could not copy to the clipboard. Saved as:"), p.file_name().unwrap_or_default().to_string_lossy()),
             Err(_) => format!("{}: {e}", t("Không chép được vào clipboard", "Could not copy")),
         });
     }
@@ -789,7 +847,7 @@ fn pin_png(app: &AppHandle, id: u32) -> Result<Vec<u8>, String> {
 
 #[tauri::command]
 async fn pin_copy(app: AppHandle, id: u32) -> Result<(), String> {
-    copy_png_to_clipboard(&pin_png(&app, id)?)
+    copy_png_to_clipboard(&app, &pin_png(&app, id)?)
 }
 
 #[tauri::command]
@@ -1154,4 +1212,25 @@ pub fn run() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dib_v5;
+
+    #[test]
+    fn dib_v5_header_and_bottom_up_bgra() {
+        // 1 x 2 image: top pixel red, bottom pixel blue.
+        let rgba = [255, 0, 0, 255, 0, 0, 255, 128];
+        let d = dib_v5(&rgba, 1, 2);
+        assert_eq!(d.len(), 124 + 8);
+        assert_eq!(u32::from_le_bytes(d[0..4].try_into().unwrap()), 124);
+        assert_eq!(i32::from_le_bytes(d[8..12].try_into().unwrap()), 2);
+        assert_eq!(u32::from_le_bytes(d[16..20].try_into().unwrap()), 3);
+        assert_eq!(u32::from_le_bytes(d[56..60].try_into().unwrap()), 0x7352_4742);
+        assert_eq!(u32::from_le_bytes(d[108..112].try_into().unwrap()), 4);
+        // Bottom row first, BGRA.
+        assert_eq!(&d[124..128], &[255, 0, 0, 128]);
+        assert_eq!(&d[128..132], &[0, 0, 255, 255]);
+    }
 }

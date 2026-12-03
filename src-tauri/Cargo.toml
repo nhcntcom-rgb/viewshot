@@ -1,6 +1,6 @@
 [package]
 name = "viewshot"
-version = "0.5.4"
+version = "0.5.5"
 description = "Screenshot and pin tool for Windows and macOS"
 authors = ["NTCOM Co., Ltd."]
 license = "MIT"
@@ -33,6 +33,7 @@ sha2 = "0.10"
 tauri-plugin-opener = "2"
 
 [target.'cfg(windows)'.dependencies]
+clipboard-win = "5"
 windows = { version = "0.58", features = [
   "Foundation",
   "Foundation_Collections",
