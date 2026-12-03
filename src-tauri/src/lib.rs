@@ -318,13 +318,20 @@ fn open_settings(app: &AppHandle, tab: Option<&str>) {
         return;
     }
     let page = match tab { Some(t) => format!("settings.html#{t}"), None => "settings.html".into() };
-    let _ = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App(page.into()))
-        .title(t("viewshot - Cài đặt", "viewshot - Settings"))
-        .inner_size(620.0, 560.0)
-        .resizable(false)
-        .center()
-        .build()
-        .map(|w| w.set_focus());
+    // Opened from the tray menu or a hotkey handler: build it on a fresh turn.
+    let app2 = app.clone();
+    on_main_later(app, move || {
+        if app2.get_webview_window("settings").is_some() {
+            return;
+        }
+        let _ = WebviewWindowBuilder::new(&app2, "settings", WebviewUrl::App(page.into()))
+            .title(t("viewshot - Cài đặt", "viewshot - Settings"))
+            .inner_size(620.0, 560.0)
+            .resizable(false)
+            .center()
+            .build()
+            .map(|w| w.set_focus());
+    });
 }
 
 // MARK: actions
