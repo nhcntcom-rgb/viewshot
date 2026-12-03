@@ -26,5 +26,9 @@ Lỗi thường gặp
 - "Không thấy chứng thư Developer ID Application": tạo ở developer.apple.com > Certificates, hoặc
   Xcode > Settings > Accounts > Manage Certificates > + > Developer ID Application.
 - Apple không chấp nhận: script in log chi tiết của Apple; gửi ảnh log đó cho bộ phận kỹ thuật.
+- "A server with the specified hostname could not be found" / "staple and validate action failed! Error 68":
+  Apple đã công chứng xong nhưng máy Mac không tra được tên máy chủ api.apple-cloudkit.com (lỗi DNS).
+  Xoá bộ nhớ DNS (sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder), tắt VPN hoặc phần
+  mềm lọc DNS, hoặc đổi DNS Wi-Fi sang 1.1.1.1 / 8.8.8.8, rồi chạy lại sign.command.
 
 Mã nguồn: https://github.com/nhcntcom-rgb/viewshot
