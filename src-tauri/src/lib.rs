@@ -127,10 +127,24 @@ fn write_image(path: &Path, png_data: &[u8]) -> Result<(), String> {
     }
 }
 
+/// Another app (clipboard history, a chat app reading the last big image) can
+/// hold the clipboard for a while; arboard gives up after about 25 ms, so keep
+/// trying for up to 3 s.
 fn copy_png_to_clipboard(png_data: &[u8]) -> Result<(), String> {
     let (rgba, w, h) = decode_png(png_data)?;
-    let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
-    cb.set_image(arboard::ImageData { width: w as usize, height: h as usize, bytes: Cow::Owned(rgba) }).map_err(|e| e.to_string())
+    let mut wait = 20;
+    let start = std::time::Instant::now();
+    loop {
+        let image = arboard::ImageData { width: w as usize, height: h as usize, bytes: Cow::Borrowed(&rgba[..]) };
+        match arboard::Clipboard::new().and_then(|mut cb| cb.set_image(image)) {
+            Ok(()) => return Ok(()),
+            Err(arboard::Error::ClipboardOccupied) if start.elapsed() < std::time::Duration::from_secs(3) => {
+                std::thread::sleep(std::time::Duration::from_millis(wait));
+                wait = (wait * 2).min(400);
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    }
 }
 
 fn save_to_folder(app: &AppHandle, png_data: &[u8]) -> Result<std::path::PathBuf, String> {
@@ -206,11 +220,22 @@ fn create_overlay(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Runs `f` on the main thread from a fresh event-loop turn. Window work must go
+/// through here: run_on_main_thread called on the main thread runs `f` at once,
+/// inside the current command or event handler, and on Windows a web view built
+/// there never finishes (a blank white window, IPC stuck).
+fn on_main_later(app: &AppHandle, f: impl FnOnce() + Send + 'static) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let _ = app.run_on_main_thread(f);
+    });
+}
+
 /// Shows a short notice near the bottom right corner.
 fn toast(app: &AppHandle, message: &str) {
     let app2 = app.clone();
     let message = message.to_string();
-    let _ = app.run_on_main_thread(move || {
+    on_main_later(app, move || {
         if let Some(w) = app2.get_webview_window("toast") {
             let _ = w.close();
         }
@@ -250,7 +275,7 @@ fn open_pin(app: &AppHandle, png: Vec<u8>, text: Option<String>, x: f64, y: f64,
     state.pins.lock().unwrap().insert(id, Pin { png, text });
     state.pins_hidden.store(false, Ordering::Relaxed);
     let app2 = app.clone();
-    let _ = app.run_on_main_thread(move || {
+    on_main_later(app, move || {
         let _ = WebviewWindowBuilder::new(&app2, format!("pin-{id}"), WebviewUrl::App(format!("pin.html?id={id}").into()))
             .title("viewshot pin")
             .decorations(false)
@@ -273,7 +298,7 @@ fn open_text(app: &AppHandle, out: OcrOut, x: f64, y: f64) {
     let id = state.id();
     state.texts.lock().unwrap().insert(id, out);
     let app2 = app.clone();
-    let _ = app.run_on_main_thread(move || {
+    on_main_later(app, move || {
         let _ = WebviewWindowBuilder::new(&app2, format!("text-{id}"), WebviewUrl::App(format!("text.html?id={id}").into()))
             .title(t("viewshot - Chữ trong ảnh", "viewshot - Text"))
             .always_on_top(true)
@@ -656,7 +681,14 @@ fn open_logs(app: AppHandle) -> Result<(), String> {
 async fn copy_image(app: AppHandle, request: Request<'_>) -> Result<(), String> {
     let png = raw_body(&request)?;
     let t0 = std::time::Instant::now();
-    copy_png_to_clipboard(&png)?;
+    if let Err(e) = copy_png_to_clipboard(&png) {
+        log_line(&app, &format!("copy failed after {} ms: {e}", t0.elapsed().as_millis()));
+        // Keep the shot: save it to the folder so nothing is lost.
+        return Err(match save_to_folder(&app, &png) {
+            Ok(p) => format!("{} {}", t("Không chép được vào clipboard (ứng dụng khác đang giữ). Đã lưu ảnh:", "Could not copy (another app holds the clipboard). Saved as:"), p.file_name().unwrap_or_default().to_string_lossy()),
+            Err(_) => format!("{}: {e}", t("Không chép được vào clipboard", "Could not copy")),
+        });
+    }
     auto_save(&app, &png);
     log_line(&app, &format!("copy: {} KB in {} ms", png.len() / 1024, t0.elapsed().as_millis()));
     Ok(())
@@ -718,12 +750,12 @@ async fn ocr_copy(app: AppHandle, request: Request<'_>) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn show_toast(app: AppHandle, message: String) {
+async fn show_toast(app: AppHandle, message: String) {
     toast(&app, &message);
 }
 
 #[tauri::command]
-fn run_action(app: AppHandle, action: String) {
+async fn run_action(app: AppHandle, action: String) {
     dispatch(&app, &action);
 }
 

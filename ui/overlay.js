@@ -791,7 +791,12 @@ async function render() {
 async function guarded(fn) {
   if (S.busy || S.phase !== 'chosen') return;
   S.busy = true;
-  try { await fn(); } catch (err) { invoke('show_toast', { message: String(err) }); close(); } finally { S.busy = false; }
+  try { await fn(); } catch (err) {
+    // Close first, then tell: the notice must never hold up the capture.
+    trace(`failed: ${err}`);
+    close();
+    invoke('show_toast', { message: String(err) });
+  } finally { S.busy = false; }
 }
 
 const copy = () => guarded(async () => { const png = await render(); await invoke('copy_image', png); close(); });
