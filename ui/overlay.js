@@ -56,6 +56,8 @@ function reset() {
 reset();
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// One line per step in viewshot.log, so a hang shows where it stopped.
+const trace = (message) => invoke('log_event', { message }).catch(() => {});
 
 // Health: a heartbeat while a capture is on screen (the app closes a silent
 // overlay), errors go to viewshot.log, and a lost canvas closes the capture.
@@ -81,7 +83,7 @@ let generation = 0;
 TAURI.event.listen('capture', async (e) => {
   generation++;
   reset();
-  const info = e.payload;
+  const info = e.payload, t0 = performance.now();
   Object.assign(S, { windows: info.windows, intent: info.intent, magnifier: info.magnifier, imgW: info.width, imgH: info.height });
   // The window was just moved and resized natively; wait until the page sees its new size.
   for (let i = 0; i < 40 && Math.abs(innerWidth * devicePixelRatio - info.width) > 2; i++) await sleep(10);
@@ -92,6 +94,7 @@ TAURI.event.listen('capture', async (e) => {
   paintBackground();
   updateCandidates();
   paint(); // now, not on the next frame: the window is shown right after
+  trace(`shown ${info.width}x${info.height} dpr ${devicePixelRatio} in ${Math.round(performance.now() - t0)} ms`);
   await invoke('overlay_ready');
   canvas.focus();
 });
@@ -692,6 +695,8 @@ function choose() {
   S.sel = intersect(S.sel);
   if (S.sel.w < 2 || S.sel.h < 2) { S.phase = 'choosing'; return; }
   S.phase = 'chosen';
+  const px = pixelRect(S.sel);
+  trace(`chosen ${px.w}x${px.h}`);
   if (S.intent === 'readText') readText();
   else if (S.intent === 'copyText') copyText();
   else showToolbar();
@@ -777,7 +782,9 @@ async function render() {
   c.setTransform(S.k, 0, 0, S.k, -px.x, -px.y);
   const area = { x: px.x / S.k, y: px.y / S.k, w: px.w / S.k, h: px.h / S.k };
   S.marks.forEach((m) => drawMark(c, m, area));
+  const t0 = performance.now();
   const blob = await new Promise((r) => out.toBlob(r, 'image/png'));
+  trace(`rendered ${px.w}x${px.h}, ${Math.round(blob.size / 1024)} KB in ${Math.round(performance.now() - t0)} ms`);
   return new Uint8Array(await blob.arrayBuffer());
 }
 
