@@ -1,6 +1,12 @@
 // Capture overlay: shows the frozen screen, lets the user pick an area, draw on it,
 // then copy, save, pin or read its text.
 
+// Two layers: the frozen screen is painted once on #bg; #c (transparent) holds the
+// dimming, selection and marks and is the only layer redrawn while the mouse moves.
+// Redrawing the whole frozen frame on every move re-sent it to the GPU each time
+// (81 MB per frame on a 6K screen), which stalled the graphics driver.
+const bg = document.getElementById('bg');
+const bgCtx = bg.getContext('2d', { alpha: false });
 const canvas = document.getElementById('c');
 const ctx = canvas.getContext('2d');
 const bar = document.getElementById('toolbar');
@@ -38,7 +44,7 @@ const ICON = {
 let S = {};
 function reset() {
   S = {
-    bitmap: null, imgW: 0, imgH: 0, W: innerWidth, H: innerHeight, k: 1, windows: [], intent: 'normal', magnifier: true,
+    bitmap: null, pixels: null, imgW: 0, imgH: 0, W: innerWidth, H: innerHeight, k: 1, windows: [], intent: 'normal', magnifier: true,
     phase: 'choosing', drag: null, sel: null, mouse: { x: 0, y: 0 }, candidates: [], ci: 0,
     marks: [], current: null, tool: null, color: savedColor || COLORS[0], width: 3,
     mosaicStyle: MOSAIC_STYLES.some(([id]) => id === savedStyle) ? savedStyle : 'pixel', note: null, hint: '', busy: false,
@@ -56,28 +62,36 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 setInterval(() => { if (S.bitmap) invoke('overlay_ping'); }, 1000);
 addEventListener('error', (e) => invoke('log_error', { message: `overlay: ${e.message} @ ${e.filename}:${e.lineno}` }));
 addEventListener('unhandledrejection', (e) => invoke('log_error', { message: `overlay: ${e.reason}` }));
-canvas.addEventListener('contextlost', (e) => {
+const lost = (e) => {
   e.preventDefault();
   reset();
   invoke('overlay_crashed', { reason: 'canvas context lost (graphics driver reset)' });
-});
+};
+canvas.addEventListener('contextlost', lost);
+bg.addEventListener('contextlost', lost);
 // Esc is taken system-wide while capturing; the app forwards it here.
 TAURI.event.listen('overlay-escape', () => {
   if (S.note) { S.note.textContent = ''; commitNote(); canvas.focus(); }
   else close();
 });
 
+// Bumped by every capture, so a close that finishes late never wipes the next one.
+let generation = 0;
+
 TAURI.event.listen('capture', async (e) => {
+  generation++;
   reset();
   const info = e.payload;
   Object.assign(S, { windows: info.windows, intent: info.intent, magnifier: info.magnifier, imgW: info.width, imgH: info.height });
   // The window was just moved and resized natively; wait until the page sees its new size.
   for (let i = 0; i < 40 && Math.abs(innerWidth * devicePixelRatio - info.width) > 2; i++) await sleep(10);
   const buf = await (await fetch(shotUrl('frame') + '?t=' + Date.now())).arrayBuffer();
-  S.bitmap = await createImageBitmap(new ImageData(new Uint8ClampedArray(buf), info.width, info.height));
+  S.pixels = new Uint8ClampedArray(buf);
+  S.bitmap = await createImageBitmap(new ImageData(S.pixels, info.width, info.height));
   layout();
+  paintBackground();
   updateCandidates();
-  draw();
+  paint(); // now, not on the next frame: the window is shown right after
   await invoke('overlay_ready');
   canvas.focus();
 });
@@ -92,8 +106,22 @@ function layout() {
   canvas.style.width = S.W + 'px';
   canvas.style.height = S.H + 'px';
   ctx.setTransform(d, 0, 0, d, 0, 0);
+  // The frozen screen at its own pixel size, scaled by CSS: no resampling on screen.
+  bg.width = S.imgW;
+  bg.height = S.imgH;
+  bg.style.width = S.W + 'px';
+  bg.style.height = S.H + 'px';
 }
-addEventListener('resize', () => { if (S.bitmap) { layout(); draw(); } });
+addEventListener('resize', () => { if (S.bitmap) { layout(); paintBackground(); draw(); } });
+
+function paintBackground() {
+  bgCtx.drawImage(S.bitmap, 0, 0);
+}
+
+function clearLayers() {
+  ctx.clearRect(0, 0, S.W, S.H);
+  bgCtx.clearRect(0, 0, bg.width, bg.height);
+}
 
 // MARK: geometry
 
@@ -314,9 +342,18 @@ function drawGlass(c, img, r) {
   c.restore();
 }
 
+// Redraws at most once per screen refresh: mice report far more often than that,
+// and every queued redraw used to be painted.
+let frameQueued = false;
 function draw() {
+  if (frameQueued) return;
+  frameQueued = true;
+  requestAnimationFrame(() => { frameQueued = false; paint(); });
+}
+
+function paint() {
   if (!S.bitmap) return;
-  ctx.drawImage(S.bitmap, 0, 0, S.W, S.H);
+  ctx.clearRect(0, 0, S.W, S.H);
   const focus = S.drag?.type === 'create' || S.phase === 'chosen' ? S.sel : hovered();
   ctx.fillStyle = 'rgba(0,0,0,.4)';
   ctx.beginPath();
@@ -368,12 +405,33 @@ function sizeLabel(r) {
   ctx.fillText(s, x + 5, y + 9);
 }
 
-const probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+// Read from the raw frame in memory: no round trip to the GPU on every mouse move.
 function colorAt(px, py) {
-  probe.clearRect(0, 0, 1, 1);
-  probe.drawImage(S.bitmap, px, py, 1, 1, 0, 0, 1, 1);
-  const [r, g, b] = probe.getImageData(0, 0, 1, 1).data;
+  px = Math.max(0, Math.min(px, S.imgW - 1));
+  py = Math.max(0, Math.min(py, S.imgH - 1));
+  const i = (py * S.imgW + px) * 4;
+  const [r, g, b] = S.pixels.subarray(i, i + 3);
   return '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase();
+}
+
+const lens = document.createElement('canvas');
+lens.width = lens.height = 15;
+const lensCtx = lens.getContext('2d', { willReadFrequently: true });
+
+// n x n pixels of the frame from (x, y); outside the screen stays transparent.
+function lensPixels(x, y, n) {
+  const out = new ImageData(n, n);
+  for (let j = 0; j < n; j++) {
+    const sy = y + j;
+    if (sy < 0 || sy >= S.imgH) continue;
+    for (let i = 0; i < n; i++) {
+      const sx = x + i;
+      if (sx < 0 || sx >= S.imgW) continue;
+      const k = (sy * S.imgW + sx) * 4;
+      out.data.set(S.pixels.subarray(k, k + 4), (j * n + i) * 4);
+    }
+  }
+  return out;
 }
 
 function magnifier() {
@@ -382,11 +440,14 @@ function magnifier() {
   let bx = S.mouse.x + 20, by = S.mouse.y + 20;
   if (bx + side > S.W) bx = S.mouse.x - 20 - side;
   if (by + side + 36 > S.H) by = S.mouse.y - 20 - side - 36;
+  // Copy the 15 x 15 pixels into a small canvas first, so only those go to the GPU.
+  lensCtx.clearRect(0, 0, cells, cells);
+  lensCtx.putImageData(lensPixels(px - 7, py - 7, cells), 0, 0);
   ctx.save();
   ctx.imageSmoothingEnabled = false;
   ctx.fillStyle = '#000';
   ctx.fillRect(bx, by, side, side);
-  ctx.drawImage(S.bitmap, px - 7, py - 7, cells, cells, bx, by, side, side);
+  ctx.drawImage(lens, 0, 0, cells, cells, bx, by, side, side);
   ctx.restore();
   ctx.strokeStyle = 'rgba(22,119,229,.9)';
   ctx.lineWidth = 1;
@@ -751,8 +812,9 @@ const copyText = () => guarded(async () => { const png = await render(); close()
 
 function close() {
   reset();
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  invoke('overlay_close');
+  // Hide the window first, then clear: clearing first flashed a black screen.
+  const g = generation;
+  invoke('overlay_close').finally(() => { if (g === generation) clearLayers(); });
 }
 
 // MARK: keys
