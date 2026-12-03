@@ -50,6 +50,11 @@ struct AppState {
     overlay_live: AtomicBool,
     /// Time of the overlay's last heartbeat (ms since the Unix epoch).
     last_ping: AtomicI64,
+    /// The main thread is watched until this time (ms since the Unix epoch), as
+    /// well as during a capture: a stuck web view can block it.
+    watch_until: AtomicI64,
+    /// A file dialog is open: it may hold the main thread on purpose.
+    dialog_open: AtomicBool,
     settings: Mutex<Settings>,
     /// Hotkeys currently registered with the system, and their action.
     registered: Mutex<Vec<(Shortcut, String)>>,
@@ -149,6 +154,7 @@ fn save_with_dialog(app: &AppHandle, png_data: &[u8]) -> Result<bool, String> {
     let state = app.state::<AppState>();
     let s = state.settings();
     let name = format!("{}.{}", naming::base_name(&s.name_pattern, &chrono::Local::now()), if s.jpeg { "jpg" } else { "png" });
+    state.dialog_open.store(true, Ordering::SeqCst);
     let picked = app
         .dialog()
         .file()
@@ -157,6 +163,7 @@ fn save_with_dialog(app: &AppHandle, png_data: &[u8]) -> Result<bool, String> {
         .add_filter("PNG", &["png"])
         .add_filter("JPEG", &["jpg", "jpeg"])
         .blocking_save_file();
+    state.dialog_open.store(false, Ordering::SeqCst);
     let Some(picked) = picked else { return Ok(false) };
     let path = picked.into_path().map_err(|e| e.to_string())?;
     write_image(&path, png_data)?;
@@ -310,8 +317,9 @@ fn begin_capture(app: &AppHandle, intent: &'static str) {
         return;
     }
     let app = app.clone();
-    std::thread::spawn(move || match capture::grab(true) {
-        Ok(frame) => {
+    std::thread::spawn(move || match { let t0 = std::time::Instant::now(); capture::grab(true).map(|f| (f, t0.elapsed())) } {
+        Ok((frame, took)) => {
+            log_line(&app, &format!("capture: {}x{} in {} ms", frame.width, frame.height, took.as_millis()));
             let p = frame.placement;
             let payload = serde_json::json!({
                 "width": frame.width, "height": frame.height, "windows": frame.windows, "intent": intent,
@@ -531,18 +539,45 @@ fn force_close_overlay(app: &AppHandle, why: &str) {
         return;
     }
     log_line(app, &format!("overlay force-closed: {why}"));
-    let _ = app.global_shortcut().unregister(escape_key());
-    *state.frame.lock().unwrap() = None;
+    if let Ok(mut f) = state.frame.try_lock() {
+        *f = None;
+    }
     state.capturing.store(false, Ordering::SeqCst);
+    state.watch_until.store(now_ms() + 60_000, Ordering::SeqCst);
+    // Window work is queued to the main thread, so the watchdog never waits on it
+    // (unregistering a hotkey from another thread blocks until the main thread
+    // answers). No toast: opening a new web view while the web view engine was
+    // stuck left a blank white box and hung the whole app.
     let app2 = app.clone();
     let _ = app.run_on_main_thread(move || {
+        let _ = app2.global_shortcut().unregister(escape_key());
         if let Some(w) = overlay(&app2) {
             let _ = w.hide();
             let _ = w.reload();
         }
     });
-    toast(app, t("Màn chụp không phản hồi nên viewshot đã tự đóng. Chụp lại được ngay.", "The capture stopped responding and was closed. You can capture again."));
 }
+
+/// True when the main thread runs a task within `wait`.
+fn main_thread_alive(app: &AppHandle, wait: std::time::Duration) -> bool {
+    let (tx, rx) = std::sync::mpsc::channel();
+    if app.run_on_main_thread(move || { let _ = tx.send(()); }).is_err() {
+        return false;
+    }
+    rx.recv_timeout(wait).is_ok()
+}
+
+/// Starts a fresh copy of the app and ends this one at once. Used when the main
+/// thread is stuck: nothing else can bring the windows back.
+fn relaunch(app: &AppHandle, why: &str) -> ! {
+    log_line(app, &format!("app restarted: {why}"));
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::process::Command::new(exe).arg(format!("{RELAUNCHED}{}", std::process::id())).spawn();
+    }
+    platform::kill_self()
+}
+
+const RELAUNCHED: &str = "--relaunched=";
 
 fn overlay_started(app: &AppHandle) {
     let state = app.state::<AppState>();
@@ -597,6 +632,13 @@ fn log_error(app: AppHandle, message: String) {
     log_line(&app, &format!("ui error: {}", message.chars().take(2000).collect::<String>()));
 }
 
+/// Steps of a capture from the overlay page, kept in viewshot.log so the next
+/// problem shows where it stopped.
+#[tauri::command]
+async fn log_event(app: AppHandle, message: String) {
+    log_line(&app, &format!("overlay: {}", message.chars().take(300).collect::<String>()));
+}
+
 /// The overlay lost its canvas (graphics driver reset): close it cleanly.
 #[tauri::command]
 fn overlay_crashed(app: AppHandle, reason: String) {
@@ -613,8 +655,10 @@ fn open_logs(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 async fn copy_image(app: AppHandle, request: Request<'_>) -> Result<(), String> {
     let png = raw_body(&request)?;
+    let t0 = std::time::Instant::now();
     copy_png_to_clipboard(&png)?;
     auto_save(&app, &png);
+    log_line(&app, &format!("copy: {} KB in {} ms", png.len() / 1024, t0.elapsed().as_millis()));
     Ok(())
 }
 
@@ -769,8 +813,12 @@ fn set_settings(app: AppHandle, state: tauri::State<'_, AppState>, settings: Set
 
 #[tauri::command]
 async fn choose_folder(app: AppHandle) -> Option<String> {
-    let start = app.state::<AppState>().settings().save_dir(&app);
-    app.dialog().file().set_directory(start).blocking_pick_folder().and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned())
+    let state = app.state::<AppState>();
+    let start = state.settings().save_dir(&app);
+    state.dialog_open.store(true, Ordering::SeqCst);
+    let picked = app.dialog().file().set_directory(start).blocking_pick_folder();
+    state.dialog_open.store(false, Ordering::SeqCst);
+    picked.and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned())
 }
 
 // MARK: commands (hotkeys, update, links)
@@ -908,6 +956,12 @@ fn open_link(app: AppHandle, url: String) -> Result<(), String> {
 // MARK: app
 
 pub fn run() {
+    // Started by relaunch(): let the stuck copy finish ending first, or the
+    // single-instance check would hand over to it.
+    let relaunched = std::env::args().find_map(|a| a.strip_prefix(RELAUNCHED).and_then(|p| p.parse::<u32>().ok()));
+    if let Some(pid) = relaunched {
+        platform::wait_for_exit(pid, 10_000);
+    }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| open_settings(app, None)))
         .plugin(tauri_plugin_dialog::init())
@@ -934,7 +988,7 @@ pub fn run() {
                 .body(body)
                 .unwrap()
         })
-        .setup(|app| {
+        .setup(move |app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             updater::cleanup();
@@ -1005,14 +1059,30 @@ pub fn run() {
             auto_update_check(&handle);
             // Watchdog: an overlay that stops sending heartbeats is closed, so a
             // stuck renderer can never keep the screen covered.
+            // While capturing (and for a minute after a forced close) the main
+            // thread is watched too: if it stays stuck for 10 s the app restarts
+            // itself instead of leaving the hotkeys dead.
             let wd = handle.clone();
-            std::thread::spawn(move || loop {
-                std::thread::sleep(std::time::Duration::from_millis(1000));
-                let st = wd.state::<AppState>();
-                if st.overlay_live.load(Ordering::SeqCst) && now_ms() - st.last_ping.load(Ordering::SeqCst) > 6000 {
-                    force_close_overlay(&wd, "no heartbeat for 6 s");
+            std::thread::spawn(move || {
+                let mut stuck_since: Option<std::time::Instant> = None;
+                loop {
+                    std::thread::sleep(std::time::Duration::from_millis(1000));
+                    let st = wd.state::<AppState>();
+                    let watch = (st.capturing.load(Ordering::SeqCst) || now_ms() < st.watch_until.load(Ordering::SeqCst))
+                        && !st.dialog_open.load(Ordering::SeqCst);
+                    if !watch || main_thread_alive(&wd, std::time::Duration::from_secs(2)) {
+                        stuck_since = None;
+                    } else if stuck_since.get_or_insert_with(std::time::Instant::now).elapsed() >= std::time::Duration::from_secs(10) {
+                        relaunch(&wd, "main thread not responding for 10 s");
+                    }
+                    if st.overlay_live.load(Ordering::SeqCst) && now_ms() - st.last_ping.load(Ordering::SeqCst) > 6000 {
+                        force_close_overlay(&wd, "no heartbeat for 6 s");
+                    }
                 }
             });
+            if relaunched.is_some() {
+                toast(&handle, t("viewshot vừa bị treo nên đã tự khởi động lại. Chụp tiếp được ngay.", "viewshot stopped responding and restarted itself. You can capture again."));
+            }
             if !failed.is_empty() {
                 toast(&handle, &format!("{}{}", t("Phím tắt đã bị app khác dùng: ", "Hotkeys taken by another app: "), failed.join(", ")));
             }
@@ -1030,7 +1100,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            overlay_ready, overlay_close, overlay_hide, overlay_ping, overlay_crashed, log_error, open_logs, copy_image, save_image, pin_image, ocr_image, ocr_copy, copy_text, show_toast, run_action,
+            overlay_ready, overlay_close, overlay_hide, overlay_ping, overlay_crashed, log_error, log_event, open_logs, copy_image, save_image, pin_image, ocr_image, ocr_copy, copy_text, show_toast, run_action,
             pin_info, pin_copy, pin_save, pin_ocr, get_text, get_settings, set_settings, choose_folder,
             get_hotkeys, set_hotkey, reset_hotkeys, pause_hotkeys, check_update, install_update, open_link
         ])

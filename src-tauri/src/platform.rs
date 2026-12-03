@@ -97,3 +97,40 @@ pub fn request_screen_permission() {}
 
 #[cfg(not(target_os = "macos"))]
 pub fn raise_overlay(_window: &tauri::WebviewWindow) {}
+
+/// Ends this process at once. Normal exit can wait on the stuck thread.
+#[cfg(windows)]
+pub fn kill_self() -> ! {
+    use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+    unsafe {
+        let _ = TerminateProcess(GetCurrentProcess(), 3);
+    }
+    std::process::exit(3)
+}
+
+#[cfg(not(windows))]
+pub fn kill_self() -> ! {
+    std::process::exit(3)
+}
+
+/// Waits up to `ms` for the process `pid` to end.
+#[cfg(windows)]
+pub fn wait_for_exit(pid: u32, ms: u32) {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+    unsafe {
+        if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+            WaitForSingleObject(h, ms);
+            let _ = CloseHandle(h);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn wait_for_exit(pid: u32, ms: u32) {
+    let alive = || std::process::Command::new("kill").args(["-0", &pid.to_string()]).output().map(|o| o.status.success()).unwrap_or(false);
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(ms as u64);
+    while alive() && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
