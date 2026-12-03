@@ -16,6 +16,40 @@ step() { printf '\n\033[36m==> %s\033[0m\n' "$1"; }
 ok()   { printf '  \033[32mOK\033[0m %s\n' "$1"; }
 fail() { printf '\n\033[31mLỖI: %s\033[0m\n' "$1"; exit 1; }
 
+# Apple's notary and ticket servers must resolve: a DNS filter, VPN or stale
+# cache that blocks them makes stapling fail after the notarization succeeded.
+APPLE_HOSTS="appstoreconnect.apple.com api.apple-cloudkit.com"
+DNS_HELP="Máy Mac không tra được tên máy chủ Apple (lỗi DNS). Thử lần lượt:
+  1. Xoá bộ nhớ DNS:  sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder
+  2. Tắt VPN hoặc phần mềm chặn quảng cáo/lọc DNS (AdGuard, NextDNS, Little Snitch...)
+  3. Đổi DNS của Wi-Fi sang 1.1.1.1 và 8.8.8.8 (Cài đặt hệ thống > Wi-Fi > Chi tiết > DNS),
+     hoặc dùng mạng khác (phát Wi-Fi từ điện thoại)
+  Kiểm tra:  dscacheutil -q host -a name api.apple-cloudkit.com   (phải thấy ip_address)
+rồi chạy lại sign.command."
+resolves() { dscacheutil -q host -a name "$1" 2>/dev/null | grep -q '^ip_address'; }
+check_dns() {
+  local bad=""
+  for h in $APPLE_HOSTS; do resolves "$h" || bad="$bad $h"; done
+  [ -z "$bad" ] && return 0
+  printf '  Không tra được:%s\n' "$bad"
+  return 1
+}
+
+# Stapling fetches the ticket from Apple; right after notarization it can lag,
+# and a network hiccup fails it. Try for about two minutes.
+staple() {
+  local f="$1" i
+  for i in 1 2 3 4 5 6 7 8; do
+    if xcrun stapler staple "$f" 2>&1 | sed 's/^/  /'; [ "${PIPESTATUS[0]}" -eq 0 ]; then
+      return 0
+    fi
+    printf '  Thử lại lần %s sau 15 giây...\n' "$i"
+    check_dns || true
+    sleep 15
+  done
+  return 1
+}
+
 printf '\033[32mviewshot %s - ký số và đóng gói bản macOS\033[0m\n' "$VERSION"
 
 step "Kiểm tra công cụ"
@@ -36,6 +70,12 @@ ok "$IDENTITY"
 TEAM="$(printf '%s' "$IDENTITY" | sed -nE 's/.*\(([A-Z0-9]{10})\)$/\1/p')"
 
 if [ "$IDENTITY" != "-" ] && [ -z "${SKIP_NOTARY:-}" ]; then
+  step "Kiểm tra mạng tới máy chủ Apple"
+  if ! check_dns; then
+    if sudo -n true 2>/dev/null; then sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder; sleep 2; fi
+    check_dns || fail "$DNS_HELP"
+  fi
+  ok "tra được $APPLE_HOSTS"
   step "Thông tin công chứng (notarytool, hồ sơ '$PROFILE')"
   if xcrun notarytool history --keychain-profile "$PROFILE" >/dev/null 2>&1; then
     ok "đã có, lưu trong Keychain"
@@ -106,8 +146,11 @@ if [ "$IDENTITY" != "-" ] && [ -z "${SKIP_NOTARY:-}" ]; then
   fi
   ok "Apple đã chấp nhận ($SUB_ID)"
   step "Đóng dấu công chứng (staple)"
-  xcrun stapler staple "$DMG" | sed 's/^/  /'
-  xcrun stapler staple "$APP" | sed 's/^/  /'
+  if ! { staple "$DMG" && staple "$APP"; }; then
+    fail "Apple đã công chứng ($SUB_ID) nhưng không đóng dấu được vào bộ cài.
+$DNS_HELP"
+  fi
+  ok "đã đóng dấu DMG và app"
   step "Kiểm tra Gatekeeper"
   spctl -a -t exec -vv "$APP" 2>&1 | sed "s/^/  /" || true
   spctl -a -t open --context context:primary-signature -vv "$DMG" 2>&1 | sed "s/^/  /" || true
