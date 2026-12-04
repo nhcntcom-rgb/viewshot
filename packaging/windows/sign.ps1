@@ -205,6 +205,10 @@ Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
 Write-Host ""
 Get-ChildItem $out | ForEach-Object { Write-Host ("  {0,-48} {1,8:N0} KB" -f $_.Name, ($_.Length / 1KB)) }
 Step "Chuyển bộ cài đã ký"
+# Signing is done: from here every step is best effort. With "Stop", Windows
+# PowerShell turns gh's error text (e.g. "release not found") into a fatal
+# error, and the copy to OneDrive was skipped.
+$ErrorActionPreference = "Continue"
 $files = @((Join-Path $out $setupName), (Join-Path $out $portableName), (Join-Path $out "SHA256SUMS.txt"))
 # gh may be installed but not on PATH yet (window opened before the install): try the default folders.
 $gh = Get-Command gh -ErrorAction SilentlyContinue
